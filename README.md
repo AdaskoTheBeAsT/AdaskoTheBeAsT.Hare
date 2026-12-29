@@ -8,8 +8,8 @@
 
 **High-throughput, near-zero-allocation .NET clients for RabbitMQ®** — built cleanly from the protocol specifications for **Streams**, **AMQP 1.0**, and **AMQP 0-9-1**. MIT licensed.
 
-> 🆕 **v1.1.0 is here!** Now with built-in OAuth 2.0 token management, OpenTelemetry distributed tracing, AMQP 1.0 transactions / link recovery / direct reply-to RPC, zero-dependency Snappy & LZ4 (+ LZ4 HC & configurable block sizes) stream codecs, dynamic super-stream partition discovery, and AMQP decimals & arrays of lists.
-> See [CHANGELOG.md](CHANGELOG.md) and the [1.0.0 → 1.1.0 Migration Guide](MIGRATION.md).
+> 🎉 **v1.0.0** — Ships with Streams, AMQP 1.0 (transactions, durable link recovery, direct reply-to RPC), AMQP 0-9-1, built-in OAuth 2.0 token management, OpenTelemetry metrics & distributed tracing, zero-dependency Snappy & LZ4 (+ LZ4 HC & configurable block sizes) stream codecs, dynamic super-stream partition discovery, and AMQP decimals & arrays of lists.
+> See [CHANGELOG.md](CHANGELOG.md) and the [Migration Guide](MIGRATION.md).
 
 ---
 
@@ -348,8 +348,8 @@ When an OpenTelemetry or `ActivityListener` subscriber is attached, all three cl
 
 ## 📚 Documentation
 
-- 📝 [Changelog](CHANGELOG.md) — release history and full `1.1.0` notes
-- 🧭 [Migration Guide (`1.0.0` → `1.1.0`)](MIGRATION.md) — behavioral defaults and upgrade recipes
+- 📝 [Changelog](CHANGELOG.md) — `1.0.0` release notes and history
+- 🧭 [Migration Guide](MIGRATION.md) — moving from official RabbitMQ .NET clients and adopting `1.0.0` capabilities
 - 📐 [Architecture & Design Rules (`master_plan.md`)](master_plan.md) — official-client pitfalls, engineering rules, and test mapping
 - 🏁 [Benchmark Guide](test/performance/README.md) & [Measured Results (24 Dec 2026)](test/performance/results/2026-12-24/README.md)
 
