@@ -25,7 +25,6 @@ internal sealed class AmqpSession
 
     private const uint OutgoingWindow = int.MaxValue;
 
-    private readonly ConnectionEngine _engine;
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private AmqpLink[] _links = [];
     private SessionState _state;
@@ -39,7 +38,7 @@ internal sealed class AmqpSession
         ushort channel,
         Lock gate)
     {
-        _engine = engine;
+        Engine = engine;
         Channel = channel;
         Gate = gate;
     }
@@ -48,14 +47,14 @@ internal sealed class AmqpSession
 
     public Lock Gate { get; }
 
-    public ConnectionEngine Engine => _engine;
+    public ConnectionEngine Engine { get; }
 
-    public FrameConnection Frames => _engine.Frames;
+    public FrameConnection Frames => Engine.Frames;
 
-    public int MaxFrameSize => _engine.MaxFrameSize;
+    public int MaxFrameSize => Engine.MaxFrameSize;
 
     public string? BrokerVersion =>
-        _engine.BrokerProperties is { } properties
+        Engine.BrokerProperties is { } properties
         && properties.TryGetValue("version", out var version)
         && version.TryGetString(out var text)
             ? text
@@ -65,7 +64,7 @@ internal sealed class AmqpSession
     public uint SendWindow => _remoteIncomingWindow;
 
     /// <summary>Gets the number of the first message and of the first frame.</summary>
-    public uint InitialOutgoingId => _engine.Context.Options.InitialSequenceNumber;
+    public uint InitialOutgoingId => Engine.Context.Options.InitialSequenceNumber;
 
     public void Open(AmqpLink[] links)
     {
@@ -85,7 +84,7 @@ internal sealed class AmqpSession
                     NextOutgoingId = _nextOutgoingId,
                     IncomingWindow = IncomingWindow,
                     OutgoingWindow = OutgoingWindow,
-                    HandleMax = (uint)links.Length - 1,
+                    HandleMax = links.Length == 0 ? 0u : (uint)(links.Length - 1),
                 });
             foreach (var link in links)
             {
@@ -351,7 +350,7 @@ internal sealed class AmqpSession
             CloseLinks(ToReason(error, "the session"));
         }
 
-        _engine.Remove(this);
+        Engine.Remove(this);
         _ended.TrySetResult();
     }
 
@@ -376,7 +375,7 @@ internal sealed class AmqpSession
 
     private async Task WaitForEndAsync()
     {
-        var context = _engine.Context;
+        var context = Engine.Context;
         await _ended.Task
             .WaitAsync(context.Options.CloseTimeout, context.TimeProvider)
             .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);

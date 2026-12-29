@@ -299,7 +299,10 @@ public sealed class HandshakeTest
             time.Advance(TimeSpan.FromSeconds(5));
             var expected = i;
             await Eventually.TrueAsync(
-                () => broker.Connection.Frames.Count(frame => frame.Bytes.Length == 8 && frame.Bytes[0] == 0)
+                () => broker.Connection.Frames
+                          .Where(frame => frame.Bytes.Length == 8 && frame.Bytes[0] == 0)
+                          .Take(expected)
+                          .Count()
                       >= expected,
                 "a heartbeat arrived");
         }

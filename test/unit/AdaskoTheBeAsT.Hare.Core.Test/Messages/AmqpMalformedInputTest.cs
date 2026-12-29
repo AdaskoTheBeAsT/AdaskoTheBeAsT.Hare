@@ -36,7 +36,7 @@ public sealed class AmqpMalformedInputTest
     public void NestedLengthsCannotLeaveTheirParent()
     {
         // The string says 4 bytes, but only 2 of them are inside the list.
-        var data = Convert.FromHexString("c00501a1046162" + "6364");
+        var data = Convert.FromHexString("c00501a10461626364");
 
         FluentActions.Invoking(() => Codec.Decode(data)).Should().Throw<HareProtocolException>();
     }

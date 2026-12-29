@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
@@ -16,7 +15,7 @@ using Microsoft.Extensions.Logging;
 
 namespace AdaskoTheBeAsT.Hare.Streams.Connections;
 
-/// <inheritdoc/>
+/// <summary>Opens and negotiates RabbitMQ Stream connections.</summary>
 internal sealed class StreamConnector : IStreamConnector
 {
     private readonly StreamClientOptions _options;
@@ -53,9 +52,7 @@ internal sealed class StreamConnector : IStreamConnector
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Connecting to {endpoint} took longer than {_options.ConnectTimeout}."),
+                $"Connecting to {endpoint} took longer than {_options.ConnectTimeout}.",
                 exception);
         }
         catch (Exception exception) when (exception is SocketException or IOException or AuthenticationException)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using AdaskoTheBeAsT.Hare.Core;
 using AdaskoTheBeAsT.Hare.Core.Resilience;
 using AdaskoTheBeAsT.Hare.Core.Transport;
 using AdaskoTheBeAsT.Hare.Streams.Protocol;
@@ -61,7 +62,7 @@ internal sealed class StreamLocator
 
     public ValueTask DisposeAsync() => _supervisor.DisposeAsync();
 
-    private static Exception CreateUnavailable(string stream) =>
+    private static HareException CreateUnavailable(string stream) =>
         StreamErrors.Create(StreamResponseCode.StreamNotAvailable, $"Finding a node for the stream '{stream}'");
 
     private HareEndpoint Resolve(HareEndpoint advertised) => _addressResolver?.Resolve(advertised) ?? advertised;

@@ -10,7 +10,18 @@ namespace AdaskoTheBeAsT.Hare.Core.Test.Messages;
 
 public sealed class AmqpCodecTest
 {
-    private static readonly Guid SampleGuid = new("00112233-4455-6677-8899-aabbccddeeff");
+    private static readonly Guid SampleGuid = new(
+        0x00112233,
+        0x4455,
+        0x6677,
+        0x88,
+        0x99,
+        0xaa,
+        0xbb,
+        0xcc,
+        0xdd,
+        0xee,
+        0xff);
 
     public static TheoryData<string, string> SpecificationExamples() =>
         new()
@@ -135,7 +146,7 @@ public sealed class AmqpCodecTest
     {
         Codec.Decode(Convert.FromHexString("c0050241a10161")).AsList().Should().Equal(true, "a");
         Codec.Decode(Convert.FromHexString("c10602a101615201")).AsMap()["a"].AsInt64().Should().Be(1);
-        Codec.Decode(Convert.FromHexString("e00602600001" + "0002"))
+        Codec.Decode(Convert.FromHexString("e006026000010002"))
             .AsList()
             .Select(v => v.AsInt64())
             .Should()
@@ -290,12 +301,12 @@ public sealed class AmqpCodecTest
     }
 
     [Theory]
-    [InlineData("7478000000")] // decimal32 +Infinity
-    [InlineData("74f8000000")] // decimal32 -Infinity
-    [InlineData("747c000000")] // decimal32 qNaN
-    [InlineData("847800000000000000")] // decimal64 +Infinity
-    [InlineData("847c00000000000000")] // decimal64 qNaN
-    [InlineData("9478000000000000000000000000000000")] // decimal128 +Infinity
+    [InlineData("7478000000")] // Positive infinity (decimal32)
+    [InlineData("74f8000000")] // Negative infinity (decimal32)
+    [InlineData("747c000000")] // Quiet NaN (decimal32)
+    [InlineData("847800000000000000")] // Positive infinity (decimal64)
+    [InlineData("847c00000000000000")] // Quiet NaN (decimal64)
+    [InlineData("9478000000000000000000000000000000")] // Positive infinity (decimal128)
     [InlineData("947c000000000000000000000000000000")] // decimal128 qNaN
     [InlineData("745f800001")] // decimal32: 1 * 10^90 overflows System.Decimal
     public void UnrepresentableDecimalsAreRejected(string hex) =>

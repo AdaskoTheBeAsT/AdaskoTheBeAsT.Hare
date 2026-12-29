@@ -432,10 +432,12 @@ public sealed class AmqpPublisher
         }
     }
 
+#pragma warning disable RCS1229 // Zero-allocation publish fast path returns ValueTask directly without an async state machine.
     private ValueTask PublishCoreAsync(
         in OutboundMessage message,
         PooledBufferWriter? buffer,
         CancellationToken cancellationToken)
+#pragma warning restore RCS1229
     {
         var isBufferBusy = false;
         try

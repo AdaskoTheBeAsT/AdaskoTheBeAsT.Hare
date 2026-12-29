@@ -291,10 +291,12 @@ public sealed class StreamProducer
         "Design",
         "CA1031:Do not catch general exception types",
         Justification = "The returned task carries the exception.")]
+#pragma warning disable RCS1229 // Zero-allocation publish fast path returns ValueTask directly without an async state machine.
     private ValueTask PublishContentAsync<TContent>(
         TContent content,
         ulong? publishingId,
         CancellationToken cancellationToken)
+#pragma warning restore RCS1229
         where TContent : struct, IPublishContent
     {
         if (cancellationToken.IsCancellationRequested)
@@ -414,9 +416,11 @@ public sealed class StreamProducer
         "Design",
         "CA1031:Do not catch general exception types",
         Justification = "The returned task carries the exception.")]
+#pragma warning disable RCS1229 // Zero-allocation batch publish fast path returns ValueTask directly without an async state machine.
     private ValueTask PublishBatchCoreAsync<TBatch>(
         TBatch batch,
         CancellationToken cancellationToken)
+#pragma warning restore RCS1229
         where TBatch : struct, IMessageBatch
     {
         if (cancellationToken.IsCancellationRequested)

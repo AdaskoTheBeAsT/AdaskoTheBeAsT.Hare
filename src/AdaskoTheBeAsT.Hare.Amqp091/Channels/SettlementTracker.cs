@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using AdaskoTheBeAsT.Hare.Core;
 
 namespace AdaskoTheBeAsT.Hare.Amqp091.Channels;
@@ -60,9 +59,7 @@ internal sealed class SettlementTracker
         if (!TrySettle(deliveryTag))
         {
             throw new InvalidOperationException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Delivery {deliveryTag} was settled before, or this channel did not receive it for acknowledgement."));
+                $"Delivery {deliveryTag} was settled before, or this channel did not receive it for acknowledgement.");
         }
 
         if (multiple)

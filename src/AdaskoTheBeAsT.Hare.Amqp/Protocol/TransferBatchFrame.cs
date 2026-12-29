@@ -18,6 +18,7 @@ internal readonly ref struct TransferBatchFrame<TBatch> : IOutboundFrame
     private readonly ushort _channel;
     private readonly bool _isSettled;
 
+#pragma warning disable S107 // Zero-allocation ref struct frame carries all wire fields inline.
     public TransferBatchFrame(
         ushort channel,
         uint handle,
@@ -27,6 +28,7 @@ internal readonly ref struct TransferBatchFrame<TBatch> : IOutboundFrame
         int start,
         int count,
         int maxTotalLength)
+#pragma warning restore S107
     {
         _channel = channel;
         _handle = handle;

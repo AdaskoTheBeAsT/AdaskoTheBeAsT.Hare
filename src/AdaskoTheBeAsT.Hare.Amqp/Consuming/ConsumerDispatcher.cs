@@ -367,18 +367,17 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
             {
                 var queued = batch[i];
                 batch[i] = default;
-                if (_isStopped)
-                {
-                    AbortBatch(in queued, batch.AsSpan(i + 1, taken - i - 1), ref pending);
-                    return;
-                }
-
-                if (!TryPrepareDelivery(in queued, isPreSettled, isManual, ref delivery, ref pending))
+                if (!TryPrepareSingleDelivery(
+                        in queued,
+                        batch.AsSpan(i + 1, taken - i - 1),
+                        ref taken,
+                        ref delivery,
+                        ref pending))
                 {
                     continue;
                 }
 
-                var activity = HareTracing.HasListeners ? AmqpTracing.StartProcess(_options.Queue, delivery) : null;
+                var activity = StartProcessActivity(delivery);
                 try
                 {
                     await InvokeForBatchAsync(delivery, batch, i, ref taken, ref pending, ref batchLimit)
@@ -398,6 +397,46 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
                 delivery.CloseContent();
                 queued.Message.Block.Release();
             }
+        }
+    }
+
+    private Activity? StartProcessActivity(AmqpDelivery delivery) =>
+        HareTracing.HasListeners ? AmqpTracing.StartProcess(_options.Queue, delivery) : null;
+
+    private bool TryPrepareSingleDelivery(
+        in QueuedDelivery queued,
+        Span<QueuedDelivery> remaining,
+        ref int taken,
+        ref AmqpDelivery delivery,
+        ref PendingAccepts pending)
+    {
+        if (_isStopped)
+        {
+            AbortBatch(in queued, remaining, ref pending);
+            taken = 0;
+            return false;
+        }
+
+        return TryPrepareDelivery(
+            in queued,
+            _options.SettleMode == AmqpSettleMode.PreSettled,
+            _options.SettleMode == AmqpSettleMode.Manual,
+            ref delivery,
+            ref pending);
+    }
+
+    private void CompleteConcurrentDelivery(
+        AmqpDelivery delivery,
+        bool isManual)
+    {
+        if (delivery.IsTimedOut)
+        {
+            AmqpLog.MessageTimedOut(_context.Logger, _options.Queue);
+        }
+
+        if (!isManual)
+        {
+            delivery.TrySettle(SettleAction.Accept);
         }
     }
 
@@ -457,19 +496,11 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
                 continue;
             }
 
-            var activity = HareTracing.HasListeners ? AmqpTracing.StartProcess(_options.Queue, delivery) : null;
+            var activity = StartProcessActivity(delivery);
             try
             {
                 await _handler(delivery, _handlerStop.Token).ConfigureAwait(false);
-                if (delivery.IsTimedOut)
-                {
-                    AmqpLog.MessageTimedOut(_context.Logger, _options.Queue);
-                }
-
-                if (!isManual)
-                {
-                    delivery.TrySettle(SettleAction.Accept);
-                }
+                CompleteConcurrentDelivery(delivery, isManual);
             }
             catch (Exception exception)
             {

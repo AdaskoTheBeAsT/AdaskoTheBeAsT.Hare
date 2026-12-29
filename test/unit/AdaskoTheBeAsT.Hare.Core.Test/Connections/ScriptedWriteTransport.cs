@@ -58,7 +58,9 @@ internal sealed class ScriptedWriteTransport : ITransport
         throw new IOException("The transport was aborted.");
     }
 
+#pragma warning disable RCS1229 // Intentional synchronous fast path without async state-machine overhead.
     public ValueTask<int> WriteAsync(ReadOnlyMemory<byte> buffer)
+#pragma warning restore RCS1229
     {
         if (Interlocked.Exchange(ref _activeWrites, 1) != 0)
         {

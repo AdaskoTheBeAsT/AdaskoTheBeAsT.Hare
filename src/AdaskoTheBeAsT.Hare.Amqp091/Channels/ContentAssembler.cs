@@ -48,10 +48,7 @@ internal sealed class ContentAssembler
         var bodySize = reader.ReadUInt64();
         if (classId != MethodIds.BasicClass)
         {
-            throw new HareProtocolException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The broker sent a content header for class {classId}."));
+            throw new HareProtocolException($"The broker sent a content header for class {classId}.");
         }
 
         if (bodySize > (ulong)_maxMessageSize)

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using AdaskoTheBeAsT.Hare.Core;
 using AdaskoTheBeAsT.Hare.Core.Messages;
 
@@ -31,10 +30,7 @@ internal sealed record ServerGreeting(
         if (major != 0
             || minor != 9)
         {
-            throw new HareProtocolException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The broker speaks AMQP {major}-{minor}. This client needs 0-9."));
+            throw new HareProtocolException($"The broker speaks AMQP {major}-{minor}. This client needs 0-9.");
         }
 
         var properties = FieldTableReader.ReadTable(ref reader);

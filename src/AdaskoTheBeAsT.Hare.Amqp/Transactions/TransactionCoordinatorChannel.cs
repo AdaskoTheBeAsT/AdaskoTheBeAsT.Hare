@@ -12,17 +12,16 @@ namespace AdaskoTheBeAsT.Hare.Amqp.Transactions;
 /// <summary>Manages the AMQP 1.0 transaction coordinator link for a single connection.</summary>
 internal sealed class TransactionCoordinatorChannel
 {
-    private readonly ConnectionEngine _engine;
     private readonly Lock _gate = new();
     private TransactionCoordinatorLink? _link;
     private Task? _opening;
 
     public TransactionCoordinatorChannel(ConnectionEngine engine)
     {
-        _engine = engine;
+        Engine = engine;
     }
 
-    public ConnectionEngine Engine => _engine;
+    public ConnectionEngine Engine { get; }
 
     public async Task<byte[]> DeclareAsync(CancellationToken cancellationToken)
     {
@@ -116,7 +115,7 @@ internal sealed class TransactionCoordinatorChannel
 
         try
         {
-            var context = _engine.Context;
+            var context = Engine.Context;
             return await response
                 .WaitAsync(context.Options.RequestTimeout, context.TimeProvider, cancellationToken)
                 .ConfigureAwait(false);
@@ -133,14 +132,11 @@ internal sealed class TransactionCoordinatorChannel
         Task opening;
         lock (_gate)
         {
-            if (_link is null
-                || !_link.IsOpen
-                || _opening is null
-                || _opening.IsFaulted
-                || _opening.IsCanceled)
+            if (_link?.IsOpen != true
+                || _opening is not { IsFaulted: false, IsCanceled: false })
             {
                 _link = new TransactionCoordinatorLink();
-                _opening = _engine.OpenSessionAsync(_gate, [_link], CancellationToken.None);
+                _opening = Engine.OpenSessionAsync(_gate, [_link], CancellationToken.None);
             }
 
             link = _link;

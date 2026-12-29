@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace AdaskoTheBeAsT.Hare.Streams.Protocol;
@@ -107,9 +108,7 @@ internal ref struct Lz4HcMatcher
                && remaining > 0)
         {
             remaining--;
-            if ((bestLength < Lz4BlockCodec.MinMatch
-                 || _source[candidate + bestLength] == _source[position + bestLength])
-                && Lz4BlockCodec.Matches4(_source, candidate, position))
+            if (CouldImproveMatch(candidate, position, bestLength))
             {
                 var length = Lz4BlockCodec.MeasureMatch(_source, candidate, position, _matchLimit);
                 if (length > bestLength)
@@ -143,4 +142,12 @@ internal ref struct Lz4HcMatcher
         matchLength = 0;
         return false;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private readonly bool CouldImproveMatch(
+        int candidate,
+        int position,
+        int bestLength) =>
+        (bestLength < Lz4BlockCodec.MinMatch || _source[candidate + bestLength] == _source[position + bestLength])
+        && Lz4BlockCodec.Matches4(_source, candidate, position);
 }

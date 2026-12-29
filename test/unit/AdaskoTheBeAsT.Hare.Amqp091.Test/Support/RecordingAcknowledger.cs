@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Globalization;
 
 namespace AdaskoTheBeAsT.Hare.Amqp091.Test.Support;
 
@@ -11,16 +10,16 @@ internal sealed class RecordingAcknowledger : IAmqp091Acknowledger
     public void Ack(
         ulong deliveryTag,
         bool multiple = false) =>
-        Calls.Add(string.Create(CultureInfo.InvariantCulture, $"ack {deliveryTag} {multiple}"));
+        Calls.Add($"ack {deliveryTag} {multiple}");
 
     public void Nack(
         ulong deliveryTag,
         bool multiple = false,
         bool requeue = true) =>
-        Calls.Add(string.Create(CultureInfo.InvariantCulture, $"nack {deliveryTag} {multiple} {requeue}"));
+        Calls.Add($"nack {deliveryTag} {multiple} {requeue}");
 
     public void Reject(
         ulong deliveryTag,
         bool requeue = true) =>
-        Calls.Add(string.Create(CultureInfo.InvariantCulture, $"reject {deliveryTag} {requeue}"));
+        Calls.Add($"reject {deliveryTag} {requeue}");
 }

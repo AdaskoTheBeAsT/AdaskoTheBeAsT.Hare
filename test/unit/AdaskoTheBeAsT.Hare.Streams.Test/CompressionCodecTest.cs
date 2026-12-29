@@ -322,7 +322,7 @@ public sealed class CompressionCodecTest
         BinaryPrimitives.WriteUInt32LittleEndian(buf, XxHash32.HashToUInt32(block3));
         ms.Write(buf[..4]);
 
-        // EndMark + ContentChecksum
+        // End mark and content checksum
         BinaryPrimitives.WriteUInt32LittleEndian(buf, 0);
         ms.Write(buf[..4]);
         BinaryPrimitives.WriteUInt32LittleEndian(buf, XxHash32.HashToUInt32(expectedContent));

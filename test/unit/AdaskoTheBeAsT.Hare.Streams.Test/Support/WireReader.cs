@@ -45,7 +45,7 @@ internal sealed class WireReader
     {
         var type = U16();
         return type is 4 or 5
-            ? string.Create(CultureInfo.InvariantCulture, $"{type}:{U64()}")
+            ? $"{type}:{U64()}"
             : type.ToString(CultureInfo.InvariantCulture);
     }
 

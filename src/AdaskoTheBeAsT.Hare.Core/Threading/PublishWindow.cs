@@ -586,6 +586,7 @@ public sealed class PublishWindow
         return settled;
     }
 
+#pragma warning disable S107 // Zero-allocation confirm hot path passes ring accumulators by ref.
     private bool TryPopHeadOrResolveLocked(
         ulong key,
         ref int cursor,
@@ -596,6 +597,7 @@ public sealed class PublishWindow
         ref int groups,
         ref int headFreed,
         out int entrySettled)
+#pragma warning restore S107
     {
         if (cursor == 0
             && _count > 0
@@ -642,6 +644,7 @@ public sealed class PublishWindow
             out entrySettled);
     }
 
+#pragma warning disable S107 // Zero-allocation confirm hot path passes ring accumulators by ref.
     private bool TryResolveEntryLocked(
         ulong key,
         ref int cursor,
@@ -651,6 +654,7 @@ public sealed class PublishWindow
         ref int currentCount,
         ref int groups,
         out int entrySettled)
+#pragma warning restore S107
     {
         int index;
         if (cursor < _count

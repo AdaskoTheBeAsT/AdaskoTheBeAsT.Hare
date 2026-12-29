@@ -111,10 +111,12 @@ public sealed class OAuth2CredentialsProvider
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         };
+#pragma warning disable IDISP014 // Owned HttpClient with PooledConnectionLifetime when caller does not supply one.
         return new HttpClient(handler, disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+#pragma warning restore IDISP014
     }
 
     private static string EncodeBasicCredentials(
@@ -141,11 +143,7 @@ public sealed class OAuth2CredentialsProvider
         while (true)
         {
             var current = Volatile.Read(ref _activeOperations);
-            if (current == 0
-                || Volatile.Read(ref _disposed) != 0)
-            {
-                throw new ObjectDisposedException(nameof(OAuth2CredentialsProvider));
-            }
+            ObjectDisposedException.ThrowIf(current == 0 || Volatile.Read(ref _disposed) != 0, this);
 
             if (Interlocked.CompareExchange(ref _activeOperations, current + 1, current) == current)
             {
@@ -248,9 +246,7 @@ public sealed class OAuth2CredentialsProvider
                                                            && !_disposeCts.IsCancellationRequested)
         {
             throw new TimeoutException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"OAuth 2 token request timed out after {_options.RequestTimeout}."),
+                $"OAuth 2 token request timed out after {_options.RequestTimeout}.",
                 exception);
         }
         catch (HttpRequestException exception)
@@ -303,10 +299,7 @@ public sealed class OAuth2CredentialsProvider
 
         if (_options.AdditionalParameters is { } extra)
         {
-            foreach (var pair in extra)
-            {
-                fields.Add(pair);
-            }
+            fields.AddRange(extra);
         }
 
         return fields;

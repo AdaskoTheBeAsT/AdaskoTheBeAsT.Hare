@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
@@ -280,7 +279,7 @@ public sealed class ChunkReaderTest
             reader.Open(chunk);
             while (reader.MoveNext())
             {
-                messages.Add(string.Create(CultureInfo.InvariantCulture, $"{reader.Offset}:{Text(reader)}"));
+                messages.Add($"{reader.Offset}:{Text(reader)}");
             }
         }
         finally

@@ -205,8 +205,7 @@ internal sealed class ConsumerLink
     {
         lock (Session.Gate)
         {
-            if (_transactional is null
-                || !_transactional.Remove(deliveryId))
+            if (_transactional?.Remove(deliveryId) != true)
             {
                 return;
             }

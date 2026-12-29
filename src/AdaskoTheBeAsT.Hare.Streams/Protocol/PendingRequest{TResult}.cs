@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 
 namespace AdaskoTheBeAsT.Hare.Streams.Protocol;
 
-/// <inheritdoc/>
+/// <summary>A pending RabbitMQ Stream request that parses a <typeparamref name="TResult"/> response.</summary>
 internal sealed class PendingRequest<TResult> : PendingRequest
 {
     private readonly StreamResponseParser<TResult> _parse;

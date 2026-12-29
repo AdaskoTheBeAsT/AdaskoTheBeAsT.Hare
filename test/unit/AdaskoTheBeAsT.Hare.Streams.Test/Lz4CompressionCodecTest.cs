@@ -331,7 +331,7 @@ public sealed class Lz4CompressionCodecTest
     }
 
     [Fact(Timeout = Limits.Test)]
-    public async Task SharedHcCodecInstancesAreThreadSafeAsync()
+    public Task SharedHcCodecInstancesAreThreadSafeAsync()
     {
         var lazyCodec = new Lz4CompressionCodec(Lz4CompressionLevel.Level9, Lz4BlockSize.Size256KiB);
         var optCodec = new Lz4CompressionCodec(Lz4CompressionLevel.Level12, Lz4BlockSize.Size256KiB);
@@ -351,7 +351,7 @@ public sealed class Lz4CompressionCodecTest
             }))
             .ToArray();
 
-        await Task.WhenAll(tasks);
+        return Task.WhenAll(tasks);
     }
 
     [Theory(
@@ -456,11 +456,11 @@ public sealed class Lz4CompressionCodecTest
         var index = seedOffset;
         while (sb.Length < targetLength)
         {
+            var current = index++;
             sb.Append(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{{\"ts\":\"2026-12-29T12:{index % 60:D2}:{(index * 7) % 60:D2}Z\",\"svc\":\"{services[index % services.Length]}\",\"lvl\":\"{levels[index % levels.Length]}\",\"id\":\"evt-{index % 19:D4}-{(index * 13) % 97:D2}\",\"amt\":{(index * 37) % 10000},\"region\":\"eu-west-{(index % 3) + 1}\"}}\n"));
-            index++;
+                    $"{{\"ts\":\"2026-12-29T12:{current % 60:D2}:{(current * 7) % 60:D2}Z\",\"svc\":\"{services[current % services.Length]}\",\"lvl\":\"{levels[current % levels.Length]}\",\"id\":\"evt-{current % 19:D4}-{(current * 13) % 97:D2}\",\"amt\":{(current * 37) % 10000},\"region\":\"eu-west-{(current % 3) + 1}\"}}\n"));
         }
 
         return Encoding.UTF8.GetBytes(sb.ToString())[..targetLength];

@@ -577,6 +577,7 @@ internal sealed class PublishPipeline
         return count;
     }
 
+#pragma warning disable S107 // Zero-allocation publish hot path passes batch struct and flush state inline.
     private bool WriteSequentialPlainChunkLocked<TBatch>(
         PublisherLink link,
         TBatch batch,
@@ -587,6 +588,7 @@ internal sealed class PublishPipeline
         int remainingAfterChunk,
         PendingPublish pending,
         ref OutboundFlush flush)
+#pragma warning restore S107
         where TBatch : struct, IMessageBatch
     {
         try
@@ -708,6 +710,7 @@ internal sealed class PublishPipeline
         }
     }
 
+#pragma warning disable S107 // Zero-allocation publish hot path passes stackalloc id span and flush state inline.
     private bool WritePlainChunkLocked<TBatch>(
         PublisherLink link,
         TBatch batch,
@@ -717,6 +720,7 @@ internal sealed class PublishPipeline
         int remainingAfterChunk,
         PendingPublish pending,
         ref OutboundFlush flush)
+#pragma warning restore S107
         where TBatch : struct, IMessageBatch
     {
         var chunkCount = ids.Length;

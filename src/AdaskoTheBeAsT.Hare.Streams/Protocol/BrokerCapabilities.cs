@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -9,6 +10,7 @@ internal sealed class BrokerCapabilities
 {
     private static readonly Version CommandExchangeVersion = new(3, 11);
     private static readonly Version SecretRefreshVersion = new(3, 13);
+    private static readonly SearchValues<char> VersionCharacters = SearchValues.Create("0123456789.");
 
     private readonly Dictionary<ushort, CommandVersionRange> _commands;
 
@@ -48,7 +50,7 @@ internal sealed class BrokerCapabilities
         string brokerVersion,
         Version minimum)
     {
-        var length = brokerVersion.AsSpan().IndexOfAnyExcept("0123456789.");
+        var length = brokerVersion.AsSpan().IndexOfAnyExcept(VersionCharacters);
         var numbers = length < 0 ? brokerVersion : brokerVersion[..length];
 
         // A build without a readable version is a development build, which is newer than any release.

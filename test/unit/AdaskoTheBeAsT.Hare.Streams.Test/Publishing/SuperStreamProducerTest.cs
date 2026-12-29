@@ -49,7 +49,7 @@ public sealed class SuperStreamProducerTest
         var usage = broker.Stored.GroupBy(message => message.Text, StringComparer.Ordinal).ToArray();
         usage.Should()
             .HaveCount(100)
-            .And.OnlyContain(group => group.Select(message => message.PublisherId).Distinct().Count() == 1);
+            .And.OnlyContain(group => group.Select(message => message.PublisherId).Distinct().Take(2).Count() == 1);
         broker.Stored.Select(message => message.PublisherId).Distinct().Should().HaveCount(3);
     }
 

@@ -22,7 +22,7 @@ public sealed class CredentialRefresherTest
     [Fact]
     public async Task SecretWithoutExpiryNeedsNoRefreshAsync()
     {
-        await Create().RunAsync(expiresAt: null, CancellationToken.None).WaitAsync(Timeout);
+        await Create().RunAsync(expiresAt: null, CancellationToken.None).WaitAsync(Timeout, TimeProvider.System);
 
         _provider.Requests.Should().Be(0);
     }
@@ -98,7 +98,7 @@ public sealed class CredentialRefresherTest
         _provider.Requests.Should().Be(1);
 
         await stop.CancelAsync();
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TimeProvider.System);
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class CredentialRefresherTest
 
         await stop.CancelAsync();
 
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TimeProvider.System);
         _provider.Requests.Should().Be(0);
     }
 
@@ -124,7 +124,7 @@ public sealed class CredentialRefresherTest
 
         await stop.CancelAsync();
 
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TimeProvider.System);
         _applied.Should().BeEmpty();
     }
 
@@ -153,6 +153,6 @@ public sealed class CredentialRefresherTest
             await Task.Delay(2);
         }
 
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TimeProvider.System);
     }
 }

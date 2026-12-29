@@ -158,9 +158,7 @@ internal sealed class StreamConnection
         catch (TimeoutException exception)
         {
             throw new TimeoutException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The broker at {RemoteEndpoint} did not answer {StreamCommandKey.GetName(key)} within {_options.RequestTimeout}."),
+                $"The broker at {RemoteEndpoint} did not answer {StreamCommandKey.GetName(key)} within {_options.RequestTimeout}.",
                 exception);
         }
         catch (ConnectionClosedException exception) when (_isClosedByClient && !exception.IsClientInitiated)
@@ -241,7 +239,12 @@ internal sealed class StreamConnection
                 OnResponse(key, ref reader);
                 break;
             default:
-                StreamLog.Ignored(_logger, StreamCommandKey.GetName(key), RemoteEndpoint);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    var command = StreamCommandKey.GetName(key);
+                    StreamLog.Ignored(_logger, command, RemoteEndpoint);
+                }
+
                 break;
         }
 
@@ -365,9 +368,11 @@ internal sealed class StreamConnection
         ushort key,
         ref StreamFrameReader reader)
     {
-        if (!_requests.TryComplete((ushort)(key & ~StreamCommandKey.ResponseFlag), reader.ReadUInt32(), ref reader))
+        if (!_requests.TryComplete((ushort)(key & ~StreamCommandKey.ResponseFlag), reader.ReadUInt32(), ref reader)
+            && _logger.IsEnabled(LogLevel.Debug))
         {
-            StreamLog.Ignored(_logger, StreamCommandKey.GetName(key), RemoteEndpoint);
+            var command = StreamCommandKey.GetName(key);
+            StreamLog.Ignored(_logger, command, RemoteEndpoint);
         }
     }
 

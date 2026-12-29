@@ -91,7 +91,8 @@ internal static class OAuth2TokenResponseParser
             return null;
         }
 
-        var secondDot = accessToken.IndexOf('.', firstDot + 1);
+        var relativeSecondDot = accessToken.AsSpan(firstDot + 1).IndexOf('.');
+        var secondDot = relativeSecondDot < 0 ? -1 : firstDot + 1 + relativeSecondDot;
         if (secondDot <= firstDot + 1
             || secondDot == accessToken.Length - 1)
         {

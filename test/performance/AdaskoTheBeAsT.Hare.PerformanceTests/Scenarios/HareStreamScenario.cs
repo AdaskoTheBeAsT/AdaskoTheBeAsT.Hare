@@ -31,7 +31,7 @@ public sealed class HareStreamScenario
         return OpenAsync(broker.StreamEndpoint);
     }
 
-    public async Task OpenAsync(HareEndpoint endpoint)
+    public Task OpenAsync(HareEndpoint endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         _client = new StreamClient(
@@ -41,7 +41,7 @@ public sealed class HareStreamScenario
                 AddressResolver = new FixedAddressResolver(endpoint),
                 Credentials = new StaticCredentialsProvider(BrokerContainer.UserName, BrokerContainer.Password),
             });
-        await RecreateAsync();
+        return RecreateAsync();
     }
 
     public async Task ClearAsync()

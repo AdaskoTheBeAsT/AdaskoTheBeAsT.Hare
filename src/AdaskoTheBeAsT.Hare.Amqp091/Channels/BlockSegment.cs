@@ -23,7 +23,7 @@ internal readonly struct BlockSegment
         _length = length;
     }
 
-    public ReadOnlyMemory<byte> Memory => _block is null ? default : _block.GetMemory(_start, _length);
+    public ReadOnlyMemory<byte> Memory => _block?.GetMemory(_start, _length) ?? default;
 
     /// <summary>Adds a reference for a part of a received frame.</summary>
     public static BlockSegment Retain(

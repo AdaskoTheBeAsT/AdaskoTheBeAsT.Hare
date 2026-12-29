@@ -78,16 +78,8 @@ internal sealed class DeliveryWorker
             {
                 var message = batch[i];
                 batch[i] = default;
-                if (_queue.IsDiscarded)
+                if (!TryPrepareSingleMessage(in message, batch.AsSpan(i + 1, taken - i - 1), ref taken))
                 {
-                    AbortBatch(in message, batch.AsSpan(i + 1, taken - i - 1));
-                    return;
-                }
-
-                _queue.ReleaseSpace();
-                if (!IsWaiting(message.Method.DeliveryTag))
-                {
-                    message.Release();
                     continue;
                 }
 
@@ -96,7 +88,7 @@ internal sealed class DeliveryWorker
                 {
                     _session.Connection.Metrics.Consumed();
                     _delivery.Assign(in message);
-                    activity = HareTracing.HasListeners ? Amqp091Tracing.StartProcess(_options.Queue, _delivery) : null;
+                    activity = StartProcessActivity();
 
                     await InvokeForBatchAsync(batch, i, ref taken, ref batchLimit, handlerToken).ConfigureAwait(false);
                     OnHandledSingle(maxAckBatch);
@@ -104,7 +96,7 @@ internal sealed class DeliveryWorker
                 catch (Exception exception)
                 {
                     FlushPendingAcks();
-                    OnFailed(exception, handlerToken, activity);
+                    OnFailed(exception, activity, handlerToken);
                 }
                 finally
                 {
@@ -150,7 +142,7 @@ internal sealed class DeliveryWorker
             }
             catch (Exception exception)
             {
-                OnFailed(exception, handlerToken, activity);
+                OnFailed(exception, activity, handlerToken);
             }
             finally
             {
@@ -280,10 +272,35 @@ internal sealed class DeliveryWorker
         message.Release();
     }
 
+    private Activity? StartProcessActivity() =>
+        HareTracing.HasListeners ? Amqp091Tracing.StartProcess(_options.Queue, _delivery) : null;
+
+    private bool TryPrepareSingleMessage(
+        in InboundMessage message,
+        Span<InboundMessage> remaining,
+        ref int taken)
+    {
+        if (_queue.IsDiscarded)
+        {
+            AbortBatch(in message, remaining);
+            taken = 0;
+            return false;
+        }
+
+        _queue.ReleaseSpace();
+        if (!IsWaiting(message.Method.DeliveryTag))
+        {
+            message.Release();
+            return false;
+        }
+
+        return true;
+    }
+
     private void OnFailed(
         Exception exception,
-        CancellationToken handlerToken,
-        Activity? activity)
+        Activity? activity,
+        CancellationToken handlerToken)
     {
         // A handler that obeys the token of a closing consumer has not failed. The message goes back.
         var isStopped = exception is OperationCanceledException && handlerToken.IsCancellationRequested;

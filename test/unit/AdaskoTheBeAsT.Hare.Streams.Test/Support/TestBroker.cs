@@ -99,7 +99,7 @@ internal sealed class TestBroker
         PublishedMessage[] messages,
         string publisherKey)
     {
-        var isNamed = !publisherKey.StartsWith('@');
+        var isNamed = publisherKey is not ['@', ..];
         foreach (var message in messages)
         {
             _received.Enqueue(message);

@@ -481,7 +481,7 @@ public sealed class Amqp091Channel
     }
 
     /// <summary>Sends a transaction method and changes the settlements in the same step.</summary>
-    private Task SendTransactionAsync(
+    private Task<bool> SendTransactionAsync(
         MethodCall call,
         Action apply,
         CancellationToken cancellationToken)

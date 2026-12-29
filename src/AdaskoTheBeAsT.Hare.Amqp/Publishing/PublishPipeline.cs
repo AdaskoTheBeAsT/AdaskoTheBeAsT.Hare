@@ -547,7 +547,7 @@ internal sealed class PublishPipeline
 
         flush = default;
         if (_waiting.Count == 0
-            && (_recovery is null || !_recovery.HasPendingResume)
+            && _recovery?.HasPendingResume != true
             && TrySendCore(queued, deferFlush: true, out flush))
         {
             return false;
@@ -559,6 +559,7 @@ internal sealed class PublishPipeline
         return wasSuspended;
     }
 
+#pragma warning disable S107 // Zero-allocation batch publish hot path passes ref-struct batch and outputs inline.
     private bool TrySendFastPrefixLocked<TBatch>(
         PublisherLink link,
         scoped TBatch batch,
@@ -568,6 +569,7 @@ internal sealed class PublishPipeline
         bool keepsContent,
         out int sentCount,
         out OutboundFlush flush)
+#pragma warning restore S107
         where TBatch : IOutboundMessageBatch, allows ref struct
     {
         sentCount = link.TryEnqueueBatch(batch, start, count, out var firstDeliveryId, out flush);

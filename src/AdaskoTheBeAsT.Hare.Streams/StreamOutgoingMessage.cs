@@ -10,13 +10,12 @@ namespace AdaskoTheBeAsT.Hare.Streams;
 [StructLayout(LayoutKind.Auto)]
 public readonly record struct StreamOutgoingMessage
 {
-    private readonly ReadOnlyMemory<byte> _body;
     private readonly AmqpMessage? _message;
 
     /// <summary>Creates a message that has only a body.</summary>
     public StreamOutgoingMessage(ReadOnlyMemory<byte> body)
     {
-        _body = body;
+        PlainBody = body;
     }
 
     /// <summary>Creates a message with properties.</summary>
@@ -42,10 +41,10 @@ public readonly record struct StreamOutgoingMessage
     internal bool IsPlainBody => _message is null;
 
     /// <summary>Gets the opaque body when <see cref="IsPlainBody"/> is <see langword="true"/>.</summary>
-    internal ReadOnlyMemory<byte> PlainBody => _body;
+    internal ReadOnlyMemory<byte> PlainBody { get; }
 
     /// <summary>Gets the length of an opaque body. It is zero when the body is one typed value.</summary>
-    internal int BodyLength => _message?.Body.Length ?? _body.Length;
+    internal int BodyLength => _message?.Body.Length ?? PlainBody.Length;
 
     internal string? MessageIdText =>
         _message?.Properties is { } props ? Core.Diagnostics.HareTracing.FormatIdentifier(props.MessageId) : null;
@@ -61,7 +60,7 @@ public readonly record struct StreamOutgoingMessage
         }
 
         var tracedMessage = _message is null
-            ? Core.Diagnostics.HareTracing.CreateTracedMessage(activity, _body)
+            ? Core.Diagnostics.HareTracing.CreateTracedMessage(activity, PlainBody)
             : Core.Diagnostics.HareTracing.WithTraceContext(activity, _message);
         return new StreamOutgoingMessage(tracedMessage)
         {
@@ -74,7 +73,7 @@ public readonly record struct StreamOutgoingMessage
     {
         if (_message is null)
         {
-            AmqpMessage.WriteData(writer, _body.Span);
+            AmqpMessage.WriteData(writer, PlainBody.Span);
         }
         else
         {
@@ -86,7 +85,7 @@ public readonly record struct StreamOutgoingMessage
     {
         if (_message is null)
         {
-            var body = _body.Span;
+            var body = PlainBody.Span;
             var dataLength = AmqpMessage.GetDataLength(body.Length);
             var totalLength = sizeof(uint) + dataLength;
             var target = writer.GetSpan(totalLength);

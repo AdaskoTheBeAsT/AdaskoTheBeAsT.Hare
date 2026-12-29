@@ -94,10 +94,7 @@ internal sealed class ChunkReader
         _entriesLeft = entryCount;
         if (_verifiesChecksums && Crc32.HashToUInt32(_data.Span) != checksum)
         {
-            throw new HareProtocolException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The checksum of the chunk at the offset {_nextOffset} is wrong."));
+            throw new HareProtocolException($"The checksum of the chunk at the offset {_nextOffset} is wrong.");
         }
     }
 
@@ -177,14 +174,20 @@ internal sealed class ChunkReader
         ref int position)
     {
         var rest = source[position..];
-        var length = rest.Length < sizeof(uint) ? uint.MaxValue : BinaryPrimitives.ReadUInt32BigEndian(rest.Span);
-        if (length > (long)rest.Length - sizeof(uint))
+        if (rest.Length < sizeof(uint))
         {
             throw new HareProtocolException("A chunk ends in the middle of a message.");
         }
 
-        position += sizeof(uint) + (int)length;
-        return rest.Slice(sizeof(uint), (int)length);
+        var length = BinaryPrimitives.ReadUInt32BigEndian(rest.Span);
+        if (length > (uint)(rest.Length - sizeof(uint)))
+        {
+            throw new HareProtocolException("A chunk ends in the middle of a message.");
+        }
+
+        var messageLength = (int)length;
+        position += sizeof(uint) + messageLength;
+        return rest.Slice(sizeof(uint), messageLength);
     }
 
     private void SetMessage(ReadOnlyMemory<byte> message)

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using AdaskoTheBeAsT.Hare.Core.Messages;
@@ -10,6 +11,7 @@ internal static class FilterSupport
 {
     private static readonly Version PropertyFilterVersion = new(4, 1);
     private static readonly Version SqlFilterVersion = new(4, 2);
+    private static readonly SearchValues<char> VersionCharacters = SearchValues.Create("0123456789.");
 
     /// <summary>Returns the names of the filters that have no effect.</summary>
     /// <param name="requested">The filters of the consumer.</param>
@@ -29,7 +31,7 @@ internal static class FilterSupport
         return requested
             .Select(entry => entry.Key.AsString())
             .Where(name =>
-                accepted is null || !accepted.ContainsKey(name) || IsOlder(version, GetRequiredVersion(name)))
+                accepted?.ContainsKey(name) != true || IsOlder(version, GetRequiredVersion(name)))
             .ToArray();
     }
 
@@ -47,7 +49,7 @@ internal static class FilterSupport
     private static Version? ParseVersion(string? text)
     {
         var numbers = text.AsSpan();
-        var end = numbers.IndexOfAnyExcept("0123456789.");
+        var end = numbers.IndexOfAnyExcept(VersionCharacters);
         if (end >= 0)
         {
             numbers = numbers[..end];

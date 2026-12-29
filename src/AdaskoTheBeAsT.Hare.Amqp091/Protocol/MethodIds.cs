@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace AdaskoTheBeAsT.Hare.Amqp091.Protocol;
 
 /// <summary>The methods, as class number in the upper and method number in the lower 16 bits.</summary>
@@ -77,6 +75,5 @@ internal static class MethodIds
     public const uint TxRollbackOk = (90 << 16) | 31;
 
     /// <summary>Returns the numbers for a message, for example <c>50/10</c>.</summary>
-    public static string Describe(uint method) =>
-        string.Create(CultureInfo.InvariantCulture, $"{method >> 16}/{method & 0xFFFF}");
+    public static string Describe(uint method) => $"{method >> 16}/{method & 0xFFFF}";
 }

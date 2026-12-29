@@ -1,6 +1,5 @@
 using System;
 using System.Buffers.Binary;
-using System.Globalization;
 using AdaskoTheBeAsT.Hare.Amqp091.Protocol;
 using AwesomeAssertions;
 
@@ -46,11 +45,10 @@ internal sealed record BrokerFrame(
             var requeueBit = Method == MethodIds.BasicReject ? 0b01 : 0b10;
             var multiple = Method != MethodIds.BasicReject && (bits & 0b01) != 0 ? " multiple" : string.Empty;
             var requeue = (bits & requeueBit) != 0 ? " requeue" : string.Empty;
-            return string.Create(CultureInfo.InvariantCulture, $"{name} {deliveryTag}{multiple}{requeue}");
+            return $"{name} {deliveryTag}{multiple}{requeue}";
         }
     }
 
     /// <summary>Describes the frame in failed assertions. The generated method cannot print the reader.</summary>
-    public override string ToString() =>
-        string.Create(CultureInfo.InvariantCulture, $"channel {Channel} {MethodIds.Describe(Method)}");
+    public override string ToString() => $"channel {Channel} {MethodIds.Describe(Method)}";
 }

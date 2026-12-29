@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Core;
@@ -301,9 +300,7 @@ public sealed class StreamConsumer : IStreamEntity
 
         _lifetime.Fail(
             new HareException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The handler failed for the message at the offset {_delivery.Offset} of the stream '{Stream}': {exception.Message}"),
+                $"The handler failed for the message at the offset {_delivery.Offset} of the stream '{Stream}': {exception.Message}",
                 exception));
         return false;
     }

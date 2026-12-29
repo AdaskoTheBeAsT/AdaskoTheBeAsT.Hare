@@ -19,7 +19,6 @@ namespace AdaskoTheBeAsT.Hare.Amqp;
 public sealed class AmqpTransaction : IAsyncDisposable
 {
     private readonly TransactionCoordinatorChannel _coordinator;
-    private readonly byte[] _id;
     private readonly Lock _gate = new();
     private readonly List<RetiredDelivery> _retired = [];
     private int _dischargeState;
@@ -30,18 +29,18 @@ public sealed class AmqpTransaction : IAsyncDisposable
         byte[] id)
     {
         _coordinator = coordinator;
-        _id = id;
+        IdBytes = id;
     }
 
     /// <summary>Gets the broker-assigned AMQP 1.0 transaction identifier (<c>txn-id</c>).</summary>
-    public ReadOnlyMemory<byte> Id => _id;
+    public ReadOnlyMemory<byte> Id => IdBytes;
 
     /// <summary>Gets a value indicating whether this transaction has been committed, rolled back, or disposed.</summary>
     public bool IsCompleted => _isCompleted;
 
     internal ConnectionEngine Engine => _coordinator.Engine;
 
-    internal byte[] IdBytes => _id;
+    internal byte[] IdBytes { get; }
 
     /// <summary>Publishes a message with an opaque body inside this transaction.</summary>
     public ValueTask PublishAsync(
@@ -114,7 +113,7 @@ public sealed class AmqpTransaction : IAsyncDisposable
         BeginDischarge();
         try
         {
-            await _coordinator.DischargeAsync(_id, fail: false, cancellationToken).ConfigureAwait(false);
+            await _coordinator.DischargeAsync(IdBytes, fail: false, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -133,7 +132,7 @@ public sealed class AmqpTransaction : IAsyncDisposable
         BeginDischarge();
         try
         {
-            await _coordinator.DischargeAsync(_id, fail: true, cancellationToken).ConfigureAwait(false);
+            await _coordinator.DischargeAsync(IdBytes, fail: true, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -156,7 +155,7 @@ public sealed class AmqpTransaction : IAsyncDisposable
             {
                 var context = _coordinator.Engine.Context;
                 using var timeout = new CancellationTokenSource(context.Options.CloseTimeout, context.TimeProvider);
-                await _coordinator.DischargeAsync(_id, fail: true, timeout.Token)
+                await _coordinator.DischargeAsync(IdBytes, fail: true, timeout.Token)
                     .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }

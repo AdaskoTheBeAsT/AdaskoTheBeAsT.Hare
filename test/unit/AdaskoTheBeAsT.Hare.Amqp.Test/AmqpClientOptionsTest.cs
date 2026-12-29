@@ -11,94 +11,28 @@ namespace AdaskoTheBeAsT.Hare.Amqp.Test;
 
 public sealed class AmqpClientOptionsTest
 {
-    public static TheoryData<string, AmqpClientOptions> Invalid { get; } = new()
-    {
-        {
-            "no endpoint", new AmqpClientOptions
-            {
-                Endpoints = [],
-            }
-        },
-        {
-            "no mechanism", new AmqpClientOptions
-            {
-                SaslMechanisms = [],
-            }
-        },
-        {
-            "no virtual host", new AmqpClientOptions
-            {
-                VirtualHost = string.Empty,
-            }
-        },
-        {
-            "no name", new AmqpClientOptions
-            {
-                ClientName = string.Empty,
-            }
-        },
-        {
-            "short heartbeat", new AmqpClientOptions
-            {
-                Heartbeat = TimeSpan.FromMilliseconds(1),
-            }
-        },
-        {
-            "long heartbeat", new AmqpClientOptions
-            {
-                Heartbeat = TimeSpan.FromDays(2),
-            }
-        },
-        {
-            "connect timeout", new AmqpClientOptions
-            {
-                ConnectTimeout = TimeSpan.Zero,
-            }
-        },
-        {
-            "request timeout", new AmqpClientOptions
-            {
-                RequestTimeout = TimeSpan.Zero,
-            }
-        },
-        {
-            "close timeout", new AmqpClientOptions
-            {
-                CloseTimeout = TimeSpan.FromSeconds(-1),
-            }
-        },
-        {
-            "small frame", new AmqpClientOptions
-            {
-                MaxFrameSize = 511,
-            }
-        },
-        {
-            "high water mark", new AmqpClientOptions
-            {
-                OutputHighWaterMark = 0,
-            }
-        },
-        {
-            "send buffer", new AmqpClientOptions
-            {
-                SendBufferSize = 0,
-            }
-        },
-        {
-            "receive buffer", new AmqpClientOptions
-            {
-                ReceiveBufferSize = -1,
-            }
-        },
-    };
+    public static TheoryData<string> Invalid { get; } =
+    [
+        "no endpoint",
+        "no mechanism",
+        "no virtual host",
+        "no name",
+        "short heartbeat",
+        "long heartbeat",
+        "connect timeout",
+        "request timeout",
+        "close timeout",
+        "small frame",
+        "high water mark",
+        "send buffer",
+        "receive buffer",
+    ];
 
     [Theory]
     [MemberData(nameof(Invalid))]
-    public void InvalidSettingIsRefused(
-        string name,
-        AmqpClientOptions options)
+    public void InvalidSettingIsRefused(string name)
     {
+        var options = CreateInvalidOptions(name);
         var validate = options.Validate;
 
         validate.Should().Throw<ArgumentException>(name);
@@ -228,4 +162,62 @@ public sealed class AmqpClientOptionsTest
         arguments["x-more"].AsString().Should().Be("yes");
         arguments.Count.Should().Be(11);
     }
+
+    private static AmqpClientOptions CreateInvalidOptions(string name) =>
+        name switch
+        {
+            "no endpoint" => new AmqpClientOptions
+            {
+                Endpoints = [],
+            },
+            "no mechanism" => new AmqpClientOptions
+            {
+                SaslMechanisms = [],
+            },
+            "no virtual host" => new AmqpClientOptions
+            {
+                VirtualHost = string.Empty,
+            },
+            "no name" => new AmqpClientOptions
+            {
+                ClientName = string.Empty,
+            },
+            "short heartbeat" => new AmqpClientOptions
+            {
+                Heartbeat = TimeSpan.FromMilliseconds(1),
+            },
+            "long heartbeat" => new AmqpClientOptions
+            {
+                Heartbeat = TimeSpan.FromDays(2),
+            },
+            "connect timeout" => new AmqpClientOptions
+            {
+                ConnectTimeout = TimeSpan.Zero,
+            },
+            "request timeout" => new AmqpClientOptions
+            {
+                RequestTimeout = TimeSpan.Zero,
+            },
+            "close timeout" => new AmqpClientOptions
+            {
+                CloseTimeout = TimeSpan.FromSeconds(-1),
+            },
+            "small frame" => new AmqpClientOptions
+            {
+                MaxFrameSize = 511,
+            },
+            "high water mark" => new AmqpClientOptions
+            {
+                OutputHighWaterMark = 0,
+            },
+            "send buffer" => new AmqpClientOptions
+            {
+                SendBufferSize = 0,
+            },
+            "receive buffer" => new AmqpClientOptions
+            {
+                ReceiveBufferSize = -1,
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(name), name, "Unknown invalid options case."),
+        };
 }

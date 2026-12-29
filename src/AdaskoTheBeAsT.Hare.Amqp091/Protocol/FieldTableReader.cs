@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using AdaskoTheBeAsT.Hare.Core;
 using AdaskoTheBeAsT.Hare.Core.Messages;
 
@@ -51,10 +50,7 @@ internal static class FieldTableReader
             (byte)'A' => ReadArray(ref reader, depth + 1),
             (byte)'F' => AmqpValue.FromMap(ReadTable(ref reader, depth + 1)),
             (byte)'V' => AmqpValue.Null,
-            _ => throw new HareProtocolException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The broker sent a field with the unknown type tag 0x{tag:X2}.")),
+            _ => throw new HareProtocolException($"The broker sent a field with the unknown type tag 0x{tag:X2}."),
         };
     }
 

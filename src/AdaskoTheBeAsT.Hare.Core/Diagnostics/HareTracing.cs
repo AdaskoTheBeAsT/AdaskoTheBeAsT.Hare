@@ -31,8 +31,7 @@ public static class HareTracing
     {
         var name = string.IsNullOrEmpty(destination) ? "publish" : $"publish {destination}";
         var activity = ActivitySource.StartActivity(name, ActivityKind.Producer);
-        if (activity is null
-            || !activity.IsAllDataRequested)
+        if (activity?.IsAllDataRequested != true)
         {
             return activity;
         }
@@ -69,8 +68,7 @@ public static class HareTracing
         var activity = parentContext == default
             ? ActivitySource.StartActivity(name, ActivityKind.Consumer)
             : ActivitySource.StartActivity(name, ActivityKind.Consumer, parentContext);
-        if (activity is null
-            || !activity.IsAllDataRequested)
+        if (activity?.IsAllDataRequested != true)
         {
             return activity;
         }
@@ -238,6 +236,7 @@ public static class HareTracing
             _ => value.ToString(),
         };
 
+#pragma warning disable S107 // Internal tracing helper passes OpenTelemetry tag fields directly without allocating a wrapper.
     private static void SetCommonTags(
         Activity activity,
         string protocol,
@@ -248,6 +247,7 @@ public static class HareTracing
         int? bodySize,
         string? messageId,
         string? conversationId)
+#pragma warning restore S107
     {
         activity.SetTag(HareDiagnosticNames.MessagingSystem, HareDiagnosticNames.MessagingSystemRabbitMq);
         activity.SetTag(HareDiagnosticNames.MessagingOperationName, operationName);

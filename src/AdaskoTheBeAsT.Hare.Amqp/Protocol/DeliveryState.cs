@@ -11,45 +11,28 @@ internal sealed class DeliveryState
     public static readonly DeliveryState AcceptedState = new(DeliveryStateKind.Accepted);
     public static readonly DeliveryState ReleasedState = new(DeliveryStateKind.Released);
 
-    private DeliveryState(
-        DeliveryStateKind kind,
-        uint sectionNumber = 0,
-        ulong sectionOffset = 0,
-        AmqpErrorInfo? error = null,
-        bool deliveryFailed = false,
-        bool undeliverableHere = false,
-        AmqpMap? messageAnnotations = null,
-        byte[]? transactionId = null,
-        DeliveryState? innerOutcome = null)
+    private DeliveryState(DeliveryStateKind kind)
     {
         Kind = kind;
-        SectionNumber = sectionNumber;
-        SectionOffset = sectionOffset;
-        Error = error;
-        DeliveryFailed = deliveryFailed;
-        UndeliverableHere = undeliverableHere;
-        MessageAnnotations = messageAnnotations;
-        TransactionId = transactionId;
-        InnerOutcome = innerOutcome;
     }
 
     public DeliveryStateKind Kind { get; }
 
-    public uint SectionNumber { get; }
+    public uint SectionNumber { get; private init; }
 
-    public ulong SectionOffset { get; }
+    public ulong SectionOffset { get; private init; }
 
-    public AmqpErrorInfo? Error { get; }
+    public AmqpErrorInfo? Error { get; private init; }
 
-    public bool DeliveryFailed { get; }
+    public bool DeliveryFailed { get; private init; }
 
-    public bool UndeliverableHere { get; }
+    public bool UndeliverableHere { get; private init; }
 
-    public AmqpMap? MessageAnnotations { get; }
+    public AmqpMap? MessageAnnotations { get; private init; }
 
-    public byte[]? TransactionId { get; }
+    public byte[]? TransactionId { get; private init; }
 
-    public DeliveryState? InnerOutcome { get; }
+    public DeliveryState? InnerOutcome { get; private init; }
 
     public bool IsTerminalOutcome =>
         Kind is DeliveryStateKind.Accepted
@@ -60,27 +43,43 @@ internal sealed class DeliveryState
     public static DeliveryState Received(
         uint sectionNumber,
         ulong sectionOffset) =>
-        new(DeliveryStateKind.Received, sectionNumber: sectionNumber, sectionOffset: sectionOffset);
+        new(DeliveryStateKind.Received)
+        {
+            SectionNumber = sectionNumber,
+            SectionOffset = sectionOffset,
+        };
 
-    public static DeliveryState Rejected(AmqpErrorInfo? error = null) => new(DeliveryStateKind.Rejected, error: error);
+    public static DeliveryState Rejected(AmqpErrorInfo? error = null) =>
+        new(DeliveryStateKind.Rejected)
+        {
+            Error = error,
+        };
 
     public static DeliveryState Modified(
         bool deliveryFailed,
         bool undeliverableHere,
         AmqpMap? messageAnnotations = null) =>
-        new(
-            DeliveryStateKind.Modified,
-            deliveryFailed: deliveryFailed,
-            undeliverableHere: undeliverableHere,
-            messageAnnotations: messageAnnotations);
+        new(DeliveryStateKind.Modified)
+        {
+            DeliveryFailed = deliveryFailed,
+            UndeliverableHere = undeliverableHere,
+            MessageAnnotations = messageAnnotations,
+        };
 
     public static DeliveryState Declared(byte[] transactionId) =>
-        new(DeliveryStateKind.Declared, transactionId: transactionId);
+        new(DeliveryStateKind.Declared)
+        {
+            TransactionId = transactionId,
+        };
 
     public static DeliveryState Transactional(
         byte[] transactionId,
         DeliveryState? outcome = null) =>
-        new(DeliveryStateKind.Transactional, transactionId: transactionId, innerOutcome: outcome);
+        new(DeliveryStateKind.Transactional)
+        {
+            TransactionId = transactionId,
+            InnerOutcome = outcome,
+        };
 
     public static DeliveryState FromSettleAction(
         SettleAction action,

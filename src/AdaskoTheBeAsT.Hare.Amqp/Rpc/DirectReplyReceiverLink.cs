@@ -67,8 +67,7 @@ internal sealed class DirectReplyReceiverLink : ReceiverLink
         {
             var view = AmqpMessageView.Parse(message.Encoded);
             var properties = view.GetProperties();
-            if (properties is not null
-                && !properties.CorrelationId.IsNull
+            if (properties?.CorrelationId.IsNull == false
                 && _pending.Remove(properties.CorrelationId, out pending))
             {
                 reply = DirectReplyNode.CopyMessage(in view);

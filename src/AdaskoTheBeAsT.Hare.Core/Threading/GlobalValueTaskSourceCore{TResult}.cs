@@ -41,7 +41,7 @@ internal struct GlobalValueTaskSourceCore<TResult>
     private short _version;
 
     /// <summary>Gets the token identifying the current operation.</summary>
-    public short Version => Volatile.Read(ref _version);
+    public readonly short Version => Volatile.Read(ref Unsafe.AsRef(in _version));
 
     /// <summary>Completes the operation with <paramref name="result"/>.</summary>
     public void SetResult(
@@ -73,10 +73,10 @@ internal struct GlobalValueTaskSourceCore<TResult>
     }
 
     /// <summary>Returns the current status of the operation identified by <paramref name="token"/>.</summary>
-    public ValueTaskSourceStatus GetStatus(short token)
+    public readonly ValueTaskSourceStatus GetStatus(short token)
     {
         ValidateToken(token);
-        if (Volatile.Read(ref _state) != StateCompleted)
+        if (Volatile.Read(ref Unsafe.AsRef(in _state)) != StateCompleted)
         {
             return ValueTaskSourceStatus.Pending;
         }
@@ -121,10 +121,10 @@ internal struct GlobalValueTaskSourceCore<TResult>
     }
 
     /// <summary>Gets the result of the completed operation, rethrowing any recorded exception.</summary>
-    public TResult GetResult(short token)
+    public readonly TResult GetResult(short token)
     {
         ValidateToken(token);
-        if (Volatile.Read(ref _state) != StateCompleted)
+        if (Volatile.Read(ref Unsafe.AsRef(in _state)) != StateCompleted)
         {
             ThrowNotCompleted();
         }
@@ -205,7 +205,7 @@ internal struct GlobalValueTaskSourceCore<TResult>
         }
     }
 
-    private void HandleOnCompletedRace(
+    private readonly void HandleOnCompletedRace(
         int previous,
         IThreadPoolWorkItem workItem)
     {
@@ -219,7 +219,7 @@ internal struct GlobalValueTaskSourceCore<TResult>
         }
     }
 
-    private void Dispatch(IThreadPoolWorkItem workItem)
+    private readonly void Dispatch(IThreadPoolWorkItem workItem)
     {
         var capturedContext = _capturedContext;
         if (capturedContext is null)
@@ -234,12 +234,14 @@ internal struct GlobalValueTaskSourceCore<TResult>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CaptureContexts(ValueTaskSourceOnCompletedFlags flags)
     {
+#pragma warning disable MA0192 // Bitwise check avoids Enum.HasFlag boxing in unoptimized/Tier0 JIT on the zero-allocation hot path.
         if ((flags & ValueTaskSourceOnCompletedFlags.FlowExecutionContext) != ValueTaskSourceOnCompletedFlags.None)
         {
             _executionContext = ExecutionContext.Capture();
         }
 
         if ((flags & ValueTaskSourceOnCompletedFlags.UseSchedulingContext) != ValueTaskSourceOnCompletedFlags.None)
+#pragma warning restore MA0192
         {
             var synchronizationContext = SynchronizationContext.Current;
             if (synchronizationContext is not null
@@ -258,9 +260,9 @@ internal struct GlobalValueTaskSourceCore<TResult>
         }
     }
 
-    private void ValidateToken(short token)
+    private readonly void ValidateToken(short token)
     {
-        if (token != Volatile.Read(ref _version))
+        if (token != Volatile.Read(ref Unsafe.AsRef(in _version)))
         {
             ThrowInvalidToken();
         }

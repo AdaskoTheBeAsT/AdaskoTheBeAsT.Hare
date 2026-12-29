@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -212,5 +213,5 @@ public sealed class InteroperabilityTest : IAsyncLifetime
         }
     }
 
-    private static byte[] ToArray(Message message) => System.Buffers.BuffersExtensions.ToArray(message.Data.Contents);
+    private static byte[] ToArray(Message message) => message.Data.Contents.ToArray();
 }

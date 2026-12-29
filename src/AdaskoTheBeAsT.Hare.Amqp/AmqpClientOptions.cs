@@ -11,6 +11,7 @@ public sealed record AmqpClientOptions
 {
     private const int DefaultPort = 5672;
     private const int SmallestFrameSize = 512;
+    private const string DefaultGuest = "guest";
 
     /// <summary>
     /// Gets the brokers of one cluster. The client starts with a random one and tries the others when that fails.
@@ -23,7 +24,7 @@ public sealed record AmqpClientOptions
     /// Gets the source of the credentials. For OAuth 2, return an empty user name, the token as the password and its
     /// expiry time.
     /// </summary>
-    public ICredentialsProvider Credentials { get; init; } = new StaticCredentialsProvider("guest", "guest");
+    public ICredentialsProvider Credentials { get; init; } = new StaticCredentialsProvider(DefaultGuest, DefaultGuest);
 
     /// <summary>Gets the SASL mechanisms, the preferred one first.</summary>
     public IReadOnlyList<ISaslMechanism> SaslMechanisms { get; init; } = Core.Security.SaslMechanisms.Default;
@@ -95,7 +96,9 @@ public sealed record AmqpClientOptions
             Endpoints = [parsed.Endpoint],
             VirtualHost = parsed.VirtualHost,
             Tls = parsed.UseTls ? new TlsOptions() : null,
-            Credentials = new StaticCredentialsProvider(parsed.UserName ?? "guest", parsed.Password ?? "guest"),
+            Credentials = new StaticCredentialsProvider(
+                parsed.UserName ?? DefaultGuest,
+                parsed.Password ?? DefaultGuest),
         };
     }
 

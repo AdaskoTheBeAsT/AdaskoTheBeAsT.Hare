@@ -14,11 +14,11 @@ internal sealed class MessageBuffers : IDisposable
 
     private readonly ConcurrentQueue<PooledBufferWriter> _pool = new();
     private int _pooled;
-    private volatile bool _disposed;
+    private int _disposed;
 
     public PooledBufferWriter Rent()
     {
-        if (!_disposed
+        if (Volatile.Read(ref _disposed) == 0
             && _pool.TryDequeue(out var buffer))
         {
             Interlocked.Decrement(ref _pooled);
@@ -30,7 +30,7 @@ internal sealed class MessageBuffers : IDisposable
 
     public void Return(PooledBufferWriter buffer)
     {
-        if (_disposed)
+        if (Volatile.Read(ref _disposed) != 0)
         {
             buffer.Dispose();
             return;
@@ -45,7 +45,7 @@ internal sealed class MessageBuffers : IDisposable
 
         buffer.Reset(RetainLimit);
         _pool.Enqueue(buffer);
-        if (_disposed)
+        if (Volatile.Read(ref _disposed) != 0)
         {
             Drain();
         }
@@ -53,7 +53,7 @@ internal sealed class MessageBuffers : IDisposable
 
     public void Dispose()
     {
-        _disposed = true;
+        Volatile.Write(ref _disposed, 1);
         Drain();
     }
 

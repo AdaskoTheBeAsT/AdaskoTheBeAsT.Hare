@@ -1,6 +1,5 @@
 using System;
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Amqp091.Protocol;
 using AdaskoTheBeAsT.Hare.Core;
@@ -51,18 +50,13 @@ internal sealed class ConnectionProtocol : IFrameProtocol
         {
             var channel = _context.Channels.Find(number)
                           ?? throw new HareProtocolException(
-                              string.Create(
-                                  CultureInfo.InvariantCulture,
-                                  $"The broker sent a frame for channel {number}, which is not open."));
+                              $"The broker sent a frame for channel {number}, which is not open.");
             return channel.OnFrameAsync(type, frame);
         }
 
         if (type != FrameTypes.Method)
         {
-            throw new HareProtocolException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The broker sent a frame of type {type} on channel 0."));
+            throw new HareProtocolException($"The broker sent a frame of type {type} on channel 0.");
         }
 
         _context.Control.OnMethod(span[FrameTypes.HeaderSize..^1]);

@@ -68,6 +68,7 @@ internal abstract class SenderLink : AmqpLink
         TrySendCore(in message, ref offset, deferFlush: true, out flush);
 
     /// <summary>Sends a message with explicit delivery-tag, transaction, resume flag, or state. The caller holds the gate.</summary>
+#pragma warning disable S107 // Internal transfer hot path passes message, offset, and flush state without intermediate allocations.
     public bool TrySendCustom(
         in OutboundMessage message,
         ref long offset,
@@ -78,6 +79,7 @@ internal abstract class SenderLink : AmqpLink
         bool? settledOverride,
         bool deferFlush,
         out OutboundFlush flush)
+#pragma warning restore S107
     {
         flush = default;
         var isStart = offset == 0;

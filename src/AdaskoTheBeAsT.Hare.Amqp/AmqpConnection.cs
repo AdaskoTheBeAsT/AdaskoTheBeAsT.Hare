@@ -26,7 +26,6 @@ public sealed class AmqpConnection : ISupervisedConnection
     private readonly CancellationTokenSource _closed = new();
 
     private readonly TransactionCoordinatorChannel _transactions;
-    private readonly Task _lifetime;
     private Task? _disposal;
 
     private AmqpConnection(
@@ -51,7 +50,7 @@ public sealed class AmqpConnection : ISupervisedConnection
             engine.Context.TimeProvider,
             engine.Context.Logger);
         var refresh = Task.Run(() => refresher.RunAsync(credentialsExpireAt, _closed.Token), CancellationToken.None);
-        _lifetime = Task.Run(() => WatchAsync(refresh), CancellationToken.None);
+        Completion = Task.Run(() => WatchAsync(refresh), CancellationToken.None);
     }
 
     public HareEndpoint RemoteEndpoint => Engine.Frames.RemoteEndpoint;
@@ -68,7 +67,7 @@ public sealed class AmqpConnection : ISupervisedConnection
     public bool IsOpen => Engine.Frames.IsOpen;
 
     /// <summary>Gets a task that finishes, without an error, when the connection is gone.</summary>
-    public Task Completion => _lifetime;
+    public Task Completion { get; }
 
     /// <summary>Gets why the connection is closed, or <see langword="null"/> while it is open.</summary>
     public HareException? CloseReason => Engine.Frames.CloseReason;
@@ -113,7 +112,7 @@ public sealed class AmqpConnection : ISupervisedConnection
     {
         await _closed.CancelAsync().ConfigureAwait(false);
         await Engine.DisposeAsync().ConfigureAwait(false);
-        await _lifetime.ConfigureAwait(false);
+        await Completion.ConfigureAwait(false);
         _closed.Dispose();
     }
 

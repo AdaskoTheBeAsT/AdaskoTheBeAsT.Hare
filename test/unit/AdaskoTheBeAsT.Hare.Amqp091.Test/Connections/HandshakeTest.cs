@@ -131,7 +131,8 @@ public sealed class HandshakeTest
         await using var client = broker.CreateClient();
 
         var connecting = client.ConnectAsync();
-        await Task.WhenAny(connecting, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        await connecting.WaitAsync(TimeSpan.FromMilliseconds(200))
+            .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
 
         connecting.IsCompleted.Should().BeFalse();
         release.SetResult();

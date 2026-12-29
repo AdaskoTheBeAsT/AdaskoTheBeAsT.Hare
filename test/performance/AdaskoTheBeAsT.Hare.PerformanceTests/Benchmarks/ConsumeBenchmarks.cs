@@ -7,7 +7,9 @@ using BenchmarkDotNet.Attributes;
 namespace AdaskoTheBeAsT.Hare.PerformanceTests.Benchmarks;
 
 /// <summary>One operation is one received and acknowledged message.</summary>
+#pragma warning disable S2436 // Benchmark base class parameterizes official client, Hare client, and filler.
 public abstract class ConsumeBenchmarks<TOfficial, THare, TFiller> : ScenarioBenchmarks
+#pragma warning restore S2436
     where TOfficial : IMessagingScenario, new()
     where THare : IMessagingScenario, new()
     where TFiller : IDestinationFiller, new()

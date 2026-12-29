@@ -27,7 +27,7 @@ public sealed class TokenRefreshTest
         var time = new FakeTimeProvider();
         var start = time.GetUtcNow();
         var tokens = new ConcurrentQueue<string>();
-        var broker = CreateBroker(TestContext.Current.CancellationToken, tokens, failures: 0);
+        var broker = CreateBroker(tokens, failures: 0, TestContext.Current.CancellationToken);
         var credentials = new TestCredentialsProvider(number => new HareCredentials(
             string.Empty,
             number == 1 ? "first" : "second",
@@ -60,7 +60,7 @@ public sealed class TokenRefreshTest
         var start = time.GetUtcNow();
         var logger = new RecordingLogger();
         var tokens = new ConcurrentQueue<string>();
-        var broker = CreateBroker(TestContext.Current.CancellationToken, tokens, failures: 1);
+        var broker = CreateBroker(tokens, failures: 1, TestContext.Current.CancellationToken);
         var credentials = new TestCredentialsProvider(number => number switch
         {
             1 => new HareCredentials(string.Empty, "first", start.AddSeconds(100)),
@@ -93,7 +93,7 @@ public sealed class TokenRefreshTest
     {
         var time = new FakeTimeProvider();
         var tokens = new ConcurrentQueue<string>();
-        var broker = CreateBroker(TestContext.Current.CancellationToken, tokens, failures: 0);
+        var broker = CreateBroker(tokens, failures: 0, TestContext.Current.CancellationToken);
         var credentials = new TestCredentialsProvider(_ => new HareCredentials("guest", "guest"));
         await using var client = broker.CreateClient(
             options => options with
@@ -114,9 +114,9 @@ public sealed class TokenRefreshTest
     }
 
     private static FakeBroker CreateBroker(
-        CancellationToken cancellationToken,
         ConcurrentQueue<string> tokens,
-        int failures) =>
+        int failures,
+        CancellationToken cancellationToken) =>
         new(cancellationToken)
         {
             Answer = (
@@ -165,5 +165,7 @@ public sealed class TokenRefreshTest
         RecordingLogger logger,
         int number,
         int count) =>
-        Eventually.TrueAsync(() => logger.Events.Count(value => value == number) == count, "the event is logged");
+        Eventually.TrueAsync(
+            () => logger.Events.Where(value => value == number).Take(count + 1).Count() == count,
+            "the event is logged");
 }

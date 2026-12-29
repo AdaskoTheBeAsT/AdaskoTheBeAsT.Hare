@@ -522,10 +522,7 @@ public sealed class FrameConnection : IAsyncDisposable
                 var read = await _transport.ReadAsync(window.GetFreeMemory(length)).ConfigureAwait(false);
                 if (read == 0)
                 {
-                    throw new ConnectionClosedException(
-                        window.Length == 0
-                            ? $"The broker at {RemoteEndpoint} closed the connection."
-                            : $"The broker at {RemoteEndpoint} closed the connection in the middle of a frame.");
+                    throw CreatePeerClosedException(window.Length);
                 }
 
                 window.Commit(read);
@@ -569,6 +566,12 @@ public sealed class FrameConnection : IAsyncDisposable
         length = (int)declared;
         return window.Length >= length;
     }
+
+    private ConnectionClosedException CreatePeerClosedException(int bufferedBytes) =>
+        new(
+            bufferedBytes == 0
+                ? $"The broker at {RemoteEndpoint} closed the connection."
+                : $"The broker at {RemoteEndpoint} closed the connection in the middle of a frame.");
 
     private void ResumeReader()
     {

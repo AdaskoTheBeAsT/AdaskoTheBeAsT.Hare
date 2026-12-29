@@ -96,7 +96,7 @@ function Read-Cases([string]$Suite) {
 }
 
 function Get-IncompleteKeys($Rows) {
-    @($Rows.Keys | Where-Object { !$Rows[$_].Success -or $Rows[$_].Samples.Count -ne $Rows[$_].Iterations } | Sort-Object)
+    @($Rows.Keys | Where-Object { -not $Rows[$_].Success -or $Rows[$_].Samples.Count -ne $Rows[$_].Iterations } | Sort-Object)
 }
 
 function Read-BrokerMeasurements([string]$Suite) {
@@ -114,7 +114,7 @@ function Get-CaseFilter($Case) {
     return "*.$class.$($Case.Client)$($isBatch ? 'Batches' : '')Async(BodySize: $($Case.Size))"
 }
 
-if (!$ReportOnly) {
+if (-not $ReportOnly) {
     New-Item -ItemType Directory -Path $output | Out-Null
     $target = if ($InContainer) { '/output' } else { $output }
     Push-Location (Join-Path $PSScriptRoot 'AdaskoTheBeAsT.Hare.PerformanceTests')
@@ -132,7 +132,7 @@ if (!$ReportOnly) {
             Invoke-Dotnet ($command + '--filter', '*', '--artifacts', "$target/$suite") | Tee-Object -FilePath "$output/$suite.log"
             $exitCode = $LASTEXITCODE
             $rows = Read-Cases $suite
-            if ($exitCode -and !(Get-IncompleteKeys $rows)) { throw "$suite failed. See $output/$suite.log" }
+            if ($exitCode -and -not (Get-IncompleteKeys $rows)) { throw "$suite failed. See $output/$suite.log" }
 
             # One client that fails must not cost the results of the others. The report counts the failed attempts.
             for ($attempt = 1; $attempt -le 2; $attempt++) {

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Amqp.Protocol;
@@ -129,9 +128,7 @@ internal sealed class Handshake
             || header[7] != 0)
         {
             throw new HareProtocolException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The broker offers protocol {header[4]} version {header[5]}.{header[6]}.{header[7]} instead of AMQP 1.0."));
+                $"The broker offers protocol {header[4]} version {header[5]}.{header[6]}.{header[7]} instead of AMQP 1.0.");
         }
 
         _stage = expected == ProtocolId.Sasl ? HandshakeStage.Mechanisms : HandshakeStage.Open;

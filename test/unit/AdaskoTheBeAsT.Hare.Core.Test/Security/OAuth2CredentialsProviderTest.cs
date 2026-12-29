@@ -28,7 +28,7 @@ public sealed class OAuth2CredentialsProviderTest
                 _,
                 _) =>
             Task.FromResult(JsonResponse("""{"access_token":"tok-1","token_type":"Bearer","expires_in":120}""")));
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -71,7 +71,7 @@ public sealed class OAuth2CredentialsProviderTest
                 _,
                 _) =>
             Task.FromResult(JsonResponse("""{"access_token":"basic-tok","expires_in":60}""")));
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -108,7 +108,7 @@ public sealed class OAuth2CredentialsProviderTest
                         CultureInfo.InvariantCulture,
                         $$"""{"access_token":"tok-{{next}}","expires_in":100}""")));
         });
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -149,7 +149,7 @@ public sealed class OAuth2CredentialsProviderTest
             await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             return JsonResponse("""{"access_token":"shared-tok","expires_in":120}""");
         });
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -189,7 +189,7 @@ public sealed class OAuth2CredentialsProviderTest
                         CultureInfo.InvariantCulture,
                         $$"""{"access_token":"rot-{{next}}","expires_in":100}""")));
         });
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -225,7 +225,7 @@ public sealed class OAuth2CredentialsProviderTest
             await Task.Delay(2);
         }
 
-        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await run.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
         initial.Password.Should().Be("rot-1");
         applied.Should().Equal("rot-2", "rot-3");
     }
@@ -240,7 +240,7 @@ public sealed class OAuth2CredentialsProviderTest
                 _,
                 _) =>
             Task.FromResult(JsonResponse($$"""{"access_token":"{{jwt}}"}""")));
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -272,7 +272,7 @@ public sealed class OAuth2CredentialsProviderTest
                         CultureInfo.InvariantCulture,
                         $$"""{"access_token":"a-{{next}}","refresh_token":"r-{{next + 1}}","expires_in":60}""")));
         });
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -301,7 +301,7 @@ public sealed class OAuth2CredentialsProviderTest
                 JsonResponse(
                     """{"error":"invalid_client","error_description":"bad credentials"}""",
                     HttpStatusCode.Unauthorized)));
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -326,7 +326,7 @@ public sealed class OAuth2CredentialsProviderTest
                 _,
                 _) =>
             Task.FromResult(JsonResponse(new string('a', 2048))));
-        using var largeHttp = new HttpClient(largeHandler);
+        using var largeHttp = CreateHttpClient(largeHandler);
         using var largeProvider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -344,7 +344,7 @@ public sealed class OAuth2CredentialsProviderTest
                 _,
                 _) =>
             Task.FromResult(JsonResponse("""{"token_type":"Bearer"}""")));
-        using var badJsonHttp = new HttpClient(badJsonHandler);
+        using var badJsonHttp = CreateHttpClient(badJsonHandler);
         using var badJsonProvider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -366,10 +366,10 @@ public sealed class OAuth2CredentialsProviderTest
             _,
             cancellationToken) =>
         {
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(Timeout.InfiniteTimeSpan, time, cancellationToken).ConfigureAwait(false);
             return JsonResponse("""{"access_token":"never"}""");
         });
-        using var http = new HttpClient(handler);
+        using var http = CreateHttpClient(handler);
         using var provider = new OAuth2CredentialsProvider(
             new OAuth2CredentialsOptions
             {
@@ -385,7 +385,7 @@ public sealed class OAuth2CredentialsProviderTest
         await Task.Delay(20);
         time.Advance(TimeSpan.FromSeconds(5));
 
-        var act = async () => await fetch.WaitAsync(TimeSpan.FromSeconds(5));
+        var act = async () => await fetch.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
         await act.Should().ThrowAsync<TimeoutException>();
     }
 
@@ -421,6 +421,10 @@ public sealed class OAuth2CredentialsProviderTest
             .Should()
             .Throw<ArgumentOutOfRangeException>();
     }
+
+#pragma warning disable IDISP014 // Unit tests isolate per-test StubHttpMessageHandler instances.
+    private static HttpClient CreateHttpClient(HttpMessageHandler handler) => new(handler);
+#pragma warning restore IDISP014
 
     private static HttpResponseMessage JsonResponse(
         string json,

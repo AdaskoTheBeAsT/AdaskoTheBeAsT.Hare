@@ -28,7 +28,7 @@ public sealed class PublisherLifetimeTest
     [Fact(Timeout = TestTimeout)]
     public async Task LostConnectionLeavesTheOutcomeUnknownAsync()
     {
-        var broker = CreateBrokerWithSilentFirstConnection(TestContext.Current.CancellationToken, credit: 1);
+        var broker = CreateBrokerWithSilentFirstConnection(credit: 1, TestContext.Current.CancellationToken);
         await using var client = broker.CreateClient();
         await using var publisher = await client.CreatePublisherAsync(ToQueue);
         var sent = publisher.PublishAsync(Body).AsTask();
@@ -54,7 +54,7 @@ public sealed class PublisherLifetimeTest
     [Fact(Timeout = TestTimeout)]
     public async Task UnansweredMessagesAreSentAgainInOrderAsync()
     {
-        var broker = CreateBrokerWithSilentFirstConnection(TestContext.Current.CancellationToken, credit: 3);
+        var broker = CreateBrokerWithSilentFirstConnection(credit: 3, TestContext.Current.CancellationToken);
         await using var client = broker.CreateClient();
         await using var publisher = await client.CreatePublisherAsync(
             ToQueue with
@@ -99,7 +99,7 @@ public sealed class PublisherLifetimeTest
     public async Task WaitingMessagesFailWhenTheTargetIsGoneAsync()
     {
         var logger = new RecordingLogger();
-        var broker = CreateBrokerWithSilentFirstConnection(TestContext.Current.CancellationToken, credit: 1);
+        var broker = CreateBrokerWithSilentFirstConnection(credit: 1, TestContext.Current.CancellationToken);
         await using var client = broker.CreateClient(loggerFactory: logger);
         await using var publisher = await client.CreatePublisherAsync(
             ToQueue with
@@ -244,8 +244,8 @@ public sealed class PublisherLifetimeTest
 
     /// <summary>Creates a broker that takes the messages of its first connection and never answers them.</summary>
     private static FakeBroker CreateBrokerWithSilentFirstConnection(
-        CancellationToken cancellationToken,
-        uint credit)
+        uint credit,
+        CancellationToken cancellationToken)
     {
         var broker = new FakeBroker(cancellationToken)
         {

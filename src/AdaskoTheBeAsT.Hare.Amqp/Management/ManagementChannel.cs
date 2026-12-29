@@ -80,8 +80,7 @@ internal sealed class ManagementChannel : IManagementChannel
     {
         lock (_gate)
         {
-            if (_links is null
-                || !_links.IsOpen)
+            if (_links?.IsOpen != true)
             {
                 _links = new ManagementLinkPair(_engine);
             }

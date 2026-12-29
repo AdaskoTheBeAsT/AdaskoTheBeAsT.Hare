@@ -30,10 +30,14 @@ internal sealed class MetricRecorder : IMeterFactory
                 _) =>
             _sums.AddOrUpdate(
                 instrument.Name,
-                measurement,
-                (
+                static (
                     _,
-                    sum) => sum + measurement));
+                    delta) => delta,
+                static (
+                    _,
+                    sum,
+                    delta) => sum + delta,
+                measurement));
         _listener.Start();
     }
 

@@ -21,10 +21,7 @@ internal sealed class HandlerLog
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _items.Enqueue(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"{delivery.Offset}:{Encoding.UTF8.GetString(delivery.Body.Span)}"));
+        _items.Enqueue($"{delivery.Offset}:{Encoding.UTF8.GetString(delivery.Body.Span)}");
         return ValueTask.CompletedTask;
     }
 

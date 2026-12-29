@@ -18,9 +18,9 @@ internal readonly struct DeliveryTag : IEquatable<DeliveryTag>
 
     public bool IsEmpty => _bytes is null || _bytes.Length == 0;
 
-    public ReadOnlySpan<byte> Span => _bytes is null ? [] : _bytes;
+    public ReadOnlySpan<byte> Span => _bytes.AsSpan();
 
-    public ReadOnlyMemory<byte> Memory => _bytes is null ? ReadOnlyMemory<byte>.Empty : _bytes;
+    public ReadOnlyMemory<byte> Memory => _bytes.AsMemory();
 
     public static bool operator ==(
         DeliveryTag left,

@@ -394,22 +394,31 @@ public sealed class Lz4CompressionCodec : ICompressionCodec
                 VerifyChecksum(input, ref inPos, blockData, "block");
             }
 
-            if (isUncompressed)
-            {
-                if (blockData.Length > output.Length - outPos)
-                {
-                    throw new InvalidDataException("The LZ4 uncompressed block exceeds the declared size.");
-                }
-
-                blockData.CopyTo(output[outPos..]);
-                outPos += blockData.Length;
-            }
-            else
-            {
-                var windowStart = descriptor.IndependentBlocks ? outPos : 0;
-                outPos += Lz4BlockCodec.Decompress(blockData, output, outPos, windowStart, descriptor.BlockMaxSize);
-            }
+            DecodeBlock(blockData, isUncompressed, output, ref outPos, descriptor);
         }
+    }
+
+    private static void DecodeBlock(
+        ReadOnlySpan<byte> blockData,
+        bool isUncompressed,
+        Span<byte> output,
+        ref int outPos,
+        Lz4FrameDescriptor descriptor)
+    {
+        if (isUncompressed)
+        {
+            if (blockData.Length > output.Length - outPos)
+            {
+                throw new InvalidDataException("The LZ4 uncompressed block exceeds the declared size.");
+            }
+
+            blockData.CopyTo(output[outPos..]);
+            outPos += blockData.Length;
+            return;
+        }
+
+        var windowStart = descriptor.IndependentBlocks ? outPos : 0;
+        outPos += Lz4BlockCodec.Decompress(blockData, output, outPos, windowStart, descriptor.BlockMaxSize);
     }
 
     private static void VerifyChecksum(

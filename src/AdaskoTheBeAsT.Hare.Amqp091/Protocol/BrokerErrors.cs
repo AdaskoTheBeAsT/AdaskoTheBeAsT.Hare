@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 
 namespace AdaskoTheBeAsT.Hare.Amqp091.Protocol;
 
@@ -15,10 +14,7 @@ internal static class BrokerErrors
         var classId = reader.ReadUInt16();
         var methodId = reader.ReadUInt16();
         var separator = text.IndexOf(" - ", StringComparison.Ordinal);
-        return new Amqp091BrokerException(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"The broker closed the {subject} with code {code}: {text}"))
+        return new Amqp091BrokerException($"The broker closed the {subject} with code {code}: {text}")
         {
             Code = code,
             Condition = separator > 0 ? text[..separator] : null,

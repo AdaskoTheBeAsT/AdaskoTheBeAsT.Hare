@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using AdaskoTheBeAsT.Hare.Core;
 
@@ -22,9 +21,7 @@ internal readonly record struct TuneSettings(
         if (maxFrameSize is > 0 and < FrameTypes.MinimumMaxSize)
         {
             throw new HareProtocolException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The broker wants frames of at most {maxFrameSize} bytes, which the protocol does not allow."));
+                $"The broker wants frames of at most {maxFrameSize} bytes, which the protocol does not allow.");
         }
 
         return new TuneSettings(maxChannels, (int)Math.Min(maxFrameSize, int.MaxValue), reader.ReadUInt16());

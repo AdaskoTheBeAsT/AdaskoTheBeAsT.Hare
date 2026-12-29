@@ -351,7 +351,7 @@ internal sealed class BrokerConnection
                 frame[4],
                 responseSource,
                 frame[6],
-                unsettled is null ? AmqpValue.Null : unsettled,
+                unsettled ?? AmqpValue.Null,
                 incompleteUnsettled ? AmqpValue.FromBoolean(value: true) : AmqpValue.Null,
                 isClientSender ? AmqpValue.Null : link.DeliveryCount,
                 _broker.MaxMessageSize);

@@ -121,7 +121,7 @@ internal sealed class PublishPipeline
 
         if (IsPaused
             || !Connection.Frames.HasCapacity
-            || (_window is not null && !_window.TryEnter()))
+            || _window?.TryEnter() == false)
         {
             return false;
         }
@@ -202,7 +202,9 @@ internal sealed class PublishPipeline
     }
 
     /// <summary>Refuses new messages and waits for the open confirms for a limited time.</summary>
+#pragma warning disable VSTHRD202 // Awaiting is required for ConfigureAwaitOptions.SuppressThrowing.
     public async Task DrainAsync(TimeSpan timeout)
+#pragma warning restore VSTHRD202
     {
         Task drained;
         lock (_session.Gate)
@@ -303,13 +305,13 @@ internal sealed class PublishPipeline
         int permits = 1) =>
         !IsPaused && Connection.Frames.HasCapacity
             ? ValueTask.CompletedTask
-            : WaitForOutputSlowAsync(cancellationToken, permits);
+            : WaitForOutputSlowAsync(permits, cancellationToken);
 
     [RuntimeAsyncMethodGeneration(false)]
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WaitForOutputSlowAsync(
-        CancellationToken cancellationToken,
-        int permits)
+        int permits,
+        CancellationToken cancellationToken)
     {
         try
         {

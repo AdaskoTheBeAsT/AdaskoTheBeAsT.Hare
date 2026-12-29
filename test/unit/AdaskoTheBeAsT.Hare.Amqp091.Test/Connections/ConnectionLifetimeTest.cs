@@ -155,7 +155,8 @@ public sealed class ConnectionLifetimeTest
         await channel.Invoking(c => c.QueuePurgeAsync("q")).Should().ThrowAsync<ConnectionClosedException>();
 
         var disposal = connection.DisposeAsync().AsTask();
-        await Task.WhenAny(disposal, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        await disposal.WaitAsync(TimeSpan.FromMilliseconds(200))
+            .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
 
         disposal.IsCompleted.Should().BeFalse();
         release.SetResult();
@@ -209,7 +210,8 @@ public sealed class ConnectionLifetimeTest
             var expected = i / 2;
             time.Advance(TimeSpan.FromSeconds(3));
             await Eventually.TrueAsync(
-                () => broker.Connection.Frames.Count(f => f.Type == FrameTypes.Heartbeat) >= expected,
+                () => broker.Connection.Frames.Where(f => f.Type == FrameTypes.Heartbeat).Take(expected).Count()
+                      >= expected,
                 "a heartbeat was sent");
         }
 

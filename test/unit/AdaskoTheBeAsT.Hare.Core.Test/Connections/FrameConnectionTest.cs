@@ -226,7 +226,7 @@ public sealed class FrameConnectionTest
         connection.Completion.IsCompleted.Should().BeFalse();
         time.Advance(TimeSpan.FromSeconds(1));
 
-        await connection.Completion.WaitAsync(Timeout);
+        await connection.Completion.WaitAsync(Timeout, TimeProvider.System);
     }
 
     [Fact]
@@ -255,7 +255,8 @@ public sealed class FrameConnectionTest
         for (var i = 1; i <= 4; i++)
         {
             time.Advance(TimeSpan.FromSeconds(30));
-            var heartbeat = await transport.Broker.ReadExactlyAsync(4, CancellationToken.None).WaitAsync(Timeout);
+            var heartbeat = await transport.Broker.ReadExactlyAsync(4, CancellationToken.None)
+                .WaitAsync(Timeout, TimeProvider.System);
             heartbeat.Should().Equal(0, 0, 0, 4);
             protocol.Heartbeats.Should().Be(i);
         }

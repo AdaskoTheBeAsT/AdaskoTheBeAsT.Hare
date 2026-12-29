@@ -58,8 +58,7 @@ internal sealed class ReceiverRecoveryState
         var remote = attach.Unsettled;
         foreach (var (tag, tracked) in new List<KeyValuePair<DeliveryTag, TrackedInboundDelivery>>(_unsettled))
         {
-            if (remote is not null
-                && remote.ContainsKey(tag))
+            if (remote?.ContainsKey(tag) == true)
             {
                 continue;
             }

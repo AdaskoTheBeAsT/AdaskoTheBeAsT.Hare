@@ -22,7 +22,6 @@ internal sealed class ConnectionEngine
 {
     private const ushort HighestChannel = 1023;
 
-    private readonly ClientContext _context;
     private readonly Handshake _handshake;
     private readonly Lock _gate = new();
     private readonly Dictionary<ushort, AmqpSession> _sessions = [];
@@ -38,7 +37,7 @@ internal sealed class ConnectionEngine
         ClientContext context,
         ITransport transport)
     {
-        _context = context;
+        Context = context;
         var options = context.Options;
         Frames = new FrameConnection(
             transport,
@@ -59,7 +58,7 @@ internal sealed class ConnectionEngine
 
     public AmqpMap? BrokerProperties { get; private set; }
 
-    public ClientContext Context => _context;
+    public ClientContext Context { get; }
 
     public int HeaderSize => InboundFrame.HeaderSize;
 
@@ -138,7 +137,7 @@ internal sealed class ConnectionEngine
         {
             session.Open(links);
             await Task.WhenAll(links.Select(link => link.Attached))
-                .WaitAsync(_context.Options.RequestTimeout, _context.TimeProvider, cancellationToken)
+                .WaitAsync(Context.Options.RequestTimeout, Context.TimeProvider, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (TimeoutException exception)
@@ -177,7 +176,7 @@ internal sealed class ConnectionEngine
             && Frames.TryWriteLast(default(CloseFrame)))
         {
             await _closeReceived.Task
-                .WaitAsync(_context.Options.CloseTimeout, _context.TimeProvider)
+                .WaitAsync(Context.Options.CloseTimeout, Context.TimeProvider)
                 .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
@@ -207,13 +206,13 @@ internal sealed class ConnectionEngine
 
     private void OnOpened(OpenPerformative open)
     {
-        MaxFrameSize = (int)Math.Min(open.MaxFrameSize, (uint)_context.Options.MaxFrameSize);
+        MaxFrameSize = (int)Math.Min(open.MaxFrameSize, (uint)Context.Options.MaxFrameSize);
         _channelCount = Math.Min(open.ChannelMax, HighestChannel) + 1;
         BrokerProperties = open.Properties;
         var sendInterval = open.IdleTimeoutMilliseconds is { } idle and > 0
             ? TimeSpan.FromMilliseconds(idle / 2.0)
             : TimeSpan.Zero;
-        Frames.StartHeartbeat(sendInterval, _context.Options.Heartbeat * 1.5);
+        Frames.StartHeartbeat(sendInterval, Context.Options.Heartbeat * 1.5);
     }
 
     private AmqpSession CreateSession(Lock gate)
@@ -361,6 +360,6 @@ internal sealed class ConnectionEngine
         Frames.CloseAfterFlush(
             error?.ToException("the connection")
             ?? (HareException)new ConnectionClosedException("The broker closed the connection."),
-            _context.Options.CloseTimeout);
+            Context.Options.CloseTimeout);
     }
 }

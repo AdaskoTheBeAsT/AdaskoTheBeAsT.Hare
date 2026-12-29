@@ -35,6 +35,9 @@ public readonly struct AmqpMessageView
     private AmqpMessageView(ReadOnlyMemory<byte> encoded)
     {
         Encoded = encoded;
+        var body = default(AmqpSectionRange);
+        var bodyKind = AmqpBodyKind.None;
+        var hasSeveralBodySections = false;
         var reader = new AmqpReader(encoded.Span);
         while (!reader.IsAtEnd)
         {
@@ -42,16 +45,12 @@ public readonly struct AmqpMessageView
             if (descriptor == AmqpDescriptors.Data)
             {
                 var length = reader.ReadBinary().Length;
-                if (BodyKind != AmqpBodyKind.None)
-                {
-                    _hasSeveralBodySections = true;
-                }
-                else
-                {
-                    _body = new AmqpSectionRange(reader.Position - length, length);
-                    BodyKind = AmqpBodyKind.Data;
-                }
-
+                RecordBody(
+                    AmqpBodyKind.Data,
+                    new AmqpSectionRange(reader.Position - length, length),
+                    ref body,
+                    ref bodyKind,
+                    ref hasSeveralBodySections);
                 continue;
             }
 
@@ -73,17 +72,11 @@ public readonly struct AmqpMessageView
                 case AmqpDescriptors.ApplicationProperties:
                     _applicationProperties = range;
                     break;
-                case AmqpDescriptors.Sequence or AmqpDescriptors.Value:
-                    if (BodyKind != AmqpBodyKind.None)
-                    {
-                        _hasSeveralBodySections = true;
-                    }
-                    else
-                    {
-                        _body = range;
-                        BodyKind = descriptor == AmqpDescriptors.Sequence ? AmqpBodyKind.Sequence : AmqpBodyKind.Value;
-                    }
-
+                case AmqpDescriptors.Sequence:
+                    RecordBody(AmqpBodyKind.Sequence, range, ref body, ref bodyKind, ref hasSeveralBodySections);
+                    break;
+                case AmqpDescriptors.Value:
+                    RecordBody(AmqpBodyKind.Value, range, ref body, ref bodyKind, ref hasSeveralBodySections);
                     break;
                 case AmqpDescriptors.Footer:
                     break;
@@ -91,6 +84,10 @@ public readonly struct AmqpMessageView
                     throw new HareProtocolException($"The AMQP message section 0x{descriptor:x} is not known.");
             }
         }
+
+        _body = body;
+        BodyKind = bodyKind;
+        _hasSeveralBodySections = hasSeveralBodySections;
     }
 
     /// <summary>Gets the message as it was received.</summary>
@@ -253,6 +250,23 @@ public readonly struct AmqpMessageView
         var start = reader.Position;
         reader.Skip();
         return new AmqpSectionRange(start, reader.Position - start);
+    }
+
+    private static void RecordBody(
+        AmqpBodyKind kind,
+        AmqpSectionRange range,
+        ref AmqpSectionRange body,
+        ref AmqpBodyKind bodyKind,
+        ref bool hasSeveralBodySections)
+    {
+        if (bodyKind != AmqpBodyKind.None)
+        {
+            hasSeveralBodySections = true;
+            return;
+        }
+
+        body = range;
+        bodyKind = kind;
     }
 
     private AmqpReader Open(AmqpSectionRange range) => new(Encoded.Span.Slice(range.Start, range.Length));

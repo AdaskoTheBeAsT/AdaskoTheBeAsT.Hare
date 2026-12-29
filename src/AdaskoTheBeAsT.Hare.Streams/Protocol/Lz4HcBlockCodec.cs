@@ -114,6 +114,7 @@ internal static class Lz4HcBlockCodec
         return FinalizeBlock(source, anchor, destination, ref outPos, out written);
     }
 
+#pragma warning disable S107 // Zero-allocation LZ4 HC inner loop passes spans and parser cursors by ref.
     private static bool EvaluateLazyMatches(
         ReadOnlySpan<byte> source,
         Span<byte> destination,
@@ -125,6 +126,7 @@ internal static class Lz4HcBlockCodec
         ref int offset1,
         ref int length1,
         ref int outPos)
+#pragma warning restore S107
     {
         while (pos + length1 < matchLimit)
         {
@@ -228,6 +230,7 @@ internal static class Lz4HcBlockCodec
         return FinalizeBlock(source, anchor, destination, ref outPos, out written);
     }
 
+#pragma warning disable S107 // Zero-allocation LZ4 HC optimal parser passes spans and parser cursors by ref.
     private static bool RunOptimalSegment(
         ReadOnlySpan<byte> source,
         Span<byte> destination,
@@ -240,6 +243,7 @@ internal static class Lz4HcBlockCodec
         ref int anchor,
         ref int pos,
         ref int outPos)
+#pragma warning restore S107
     {
         var basePos = pos;
         var initialLiterals = basePos - anchor;
@@ -293,6 +297,7 @@ internal static class Lz4HcBlockCodec
         return true;
     }
 
+#pragma warning disable S107 // Zero-allocation LZ4 HC optimal window expansion passes DP state by ref.
     private static void ExpandOptimalWindow(
         ref Lz4HcMatcher matcher,
         Span<Lz4OptimalNode> opt,
@@ -303,6 +308,7 @@ internal static class Lz4HcBlockCodec
         ref int lastPos,
         out int longMatchOffset,
         out int longMatchLength)
+#pragma warning restore S107
     {
         longMatchOffset = 0;
         longMatchLength = 0;
@@ -334,10 +340,12 @@ internal static class Lz4HcBlockCodec
         }
     }
 
+#pragma warning disable CA1517 // Span element field Price is mutated in place via ref indexer.
     private static void EnsureInitialized(
         Span<Lz4OptimalNode> opt,
         int target,
         ref int initializedEnd)
+#pragma warning restore CA1517
     {
         while (initializedEnd < target)
         {
@@ -394,6 +402,7 @@ internal static class Lz4HcBlockCodec
         }
     }
 
+#pragma warning disable CA1517 // Span element field Price is mutated in place during backtracking.
     private static bool EmitOptimalSegment(
         ReadOnlySpan<byte> source,
         Span<byte> destination,
@@ -402,6 +411,7 @@ internal static class Lz4HcBlockCodec
         int lastPos,
         ref int anchor,
         ref int outPos)
+#pragma warning restore CA1517
     {
         var head = -1;
         var idx = lastPos;
