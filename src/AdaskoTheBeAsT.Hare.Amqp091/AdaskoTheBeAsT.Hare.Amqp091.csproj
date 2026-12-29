@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>AdaskoTheBeAsT.Hare.Amqp091</PackageId>
+    <Title>AdaskoTheBeAsT.Hare.Amqp091</Title>
+    <Description>Independent, low-allocation AMQP 0-9-1 client for RabbitMQ®. RabbitMQ is a trademark of Broadcom, Inc. in the U.S. and other countries.</Description>
+    <PackageTags>messaging;rabbitmq;amqp;amqp091;client</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AdaskoTheBeAsT.Hare.Amqp091.Test" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AdaskoTheBeAsT.Hare.Core\AdaskoTheBeAsT.Hare.Core.csproj" />
+  </ItemGroup>
+
+</Project>

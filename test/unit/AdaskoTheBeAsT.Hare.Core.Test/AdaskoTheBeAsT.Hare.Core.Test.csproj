@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\AdaskoTheBeAsT.Hare.Core\AdaskoTheBeAsT.Hare.Core.csproj" />
+  </ItemGroup>
+
+</Project>

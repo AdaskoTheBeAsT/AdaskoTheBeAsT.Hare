@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Only for the comparison with Hare. No package of Hare depends on them. -->
+    <PackageReference Include="RabbitMQ.AMQP.Client" />
+    <PackageReference Include="RabbitMQ.Client" />
+    <PackageReference Include="RabbitMQ.Stream.Client" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\integration\AdaskoTheBeAsT.Hare.IntegrationKit\AdaskoTheBeAsT.Hare.IntegrationKit.csproj" />
+  </ItemGroup>
+
+</Project>

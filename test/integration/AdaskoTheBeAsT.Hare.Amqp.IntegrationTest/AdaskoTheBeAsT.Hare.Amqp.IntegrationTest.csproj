@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <!-- Only for the interoperability tests: the official client on one side, Hare on the other. -->
+    <PackageReference Include="RabbitMQ.AMQP.Client" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\AdaskoTheBeAsT.Hare.Amqp\AdaskoTheBeAsT.Hare.Amqp.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,26 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <Platforms>AnyCPU;x64</Platforms>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <!--
+      CC0097: summaries without a <param> for every parameter are intended.
+      CC0121: would make mutable value-task source core struct fields readonly, which breaks them.
+      S3236: reports nameof(x) as redundant for ((uint)x), where the default would be the cast expression.
+      VSTHRD003: awaiting a TaskCompletionSource is safe here, because the library never uses a synchronization context.
+      IDISP003, IDISP007: cannot follow ownership that moves to a parent object or is guarded by a lock.
+    -->
+    <NoWarn>$(NoWarn);CC0097;CC0121;S3236;VSTHRD003;IDISP003;IDISP007</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Shared\RuntimeAsyncMethodGenerationAttribute.cs"
+             Link="Shared\RuntimeAsyncMethodGenerationAttribute.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+</Project>

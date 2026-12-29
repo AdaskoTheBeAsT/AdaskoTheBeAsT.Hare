@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>AdaskoTheBeAsT.Hare.Core</PackageId>
+    <Title>AdaskoTheBeAsT.Hare.Core</Title>
+    <Description>Shared transport, buffers, flow control and AMQP 1.0 message codec for the AdaskoTheBeAsT.Hare clients for RabbitMQ®. RabbitMQ is a trademark of Broadcom, Inc. in the U.S. and other countries.</Description>
+    <PackageTags>messaging;amqp;streams;broker;client</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AdaskoTheBeAsT.Hare.Core.Test" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,17 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <!-- Projects named *Kit are helper libraries, not test suites. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\TestProject.props" Condition="!$(MSBuildProjectName.EndsWith('Kit'))" />
+  <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('Kit'))">
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Code that is not optimized yet allocates, for example by boxing. The allocation tests need optimized code. -->
+    <TieredCompilation>false</TieredCompilation>
+  </PropertyGroup>
+  <ItemGroup Condition="!$(MSBuildProjectName.EndsWith('Kit'))">
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <ProjectReference
+      Include="$(MSBuildThisFileDirectory)AdaskoTheBeAsT.Hare.TestKit\AdaskoTheBeAsT.Hare.TestKit.csproj" />
+  </ItemGroup>
+</Project>

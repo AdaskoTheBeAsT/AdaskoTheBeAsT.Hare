@@ -1,0 +1,22 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <Platforms>AnyCPU;x64</Platforms>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>exe</OutputType>
+    <NoWarn>$(NoWarn);CC0022;CC0057;CC0091;MA0004;MA0051</NoWarn>
+    <!--
+      Test code only: partial XML docs (CC0097, RCS1139), awaiting tasks of other parts of a test (VSTHRD003), delegates
+      from the tests themselves (CC0031), ownership that ends with the test (CA2000, CA2213, IDISP*), and forced
+      collections before allocation measurements (S1215).
+    -->
+    <NoWarn>$(NoWarn);CC0097;RCS1139;VSTHRD003;CC0031;CA2000;CA2213;IDISP001;IDISP003;IDISP004;IDISP006;IDISP007;IDISP013;IDISP016;IDISP017;S1215</NoWarn>
+    <!--
+      Test code only: every wait has its own timeout instead of the xUnit token (MA0040, xUnit1051). The tests look at
+      ValueTasks before they finish and race threads on purpose (CA2012, S5034, AsyncFixer04, ParallelChecker), and use
+      seeded random data (SEC0115). CC0121 would make mutable structs readonly, which breaks them.
+    -->
+    <NoWarn>$(NoWarn);MA0040;xUnit1051;CA2012;S5034;AsyncFixer01;AsyncFixer04;ParallelChecker;SEC0115;CC0121</NoWarn>
+  </PropertyGroup>
+</Project>

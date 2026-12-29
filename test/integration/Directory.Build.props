@@ -1,0 +1,17 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <!-- Projects named *Kit are helper libraries, not test suites. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\TestProject.props" Condition="!$(MSBuildProjectName.EndsWith('Kit'))" />
+  <PropertyGroup>
+    <TestTfmsInParallel>false</TestTfmsInParallel>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('Kit'))">
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+  </PropertyGroup>
+  <ItemGroup Condition="!$(MSBuildProjectName.EndsWith('Kit'))">
+    <ProjectReference
+      Include="$(MSBuildThisFileDirectory)AdaskoTheBeAsT.Hare.IntegrationKit\AdaskoTheBeAsT.Hare.IntegrationKit.csproj" />
+    <ProjectReference
+      Include="$(MSBuildThisFileDirectory)..\unit\AdaskoTheBeAsT.Hare.TestKit\AdaskoTheBeAsT.Hare.TestKit.csproj" />
+  </ItemGroup>
+</Project>

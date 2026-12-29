@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>AdaskoTheBeAsT.Hare.DependencyInjection</PackageId>
+    <Title>AdaskoTheBeAsT.Hare.DependencyInjection</Title>
+    <Description>Dependency injection registration for the AdaskoTheBeAsT.Hare clients for RabbitMQ®. RabbitMQ is a trademark of Broadcom, Inc. in the U.S. and other countries.</Description>
+    <PackageTags>messaging;rabbitmq;dependency-injection</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AdaskoTheBeAsT.Hare.DependencyInjection.Test" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AdaskoTheBeAsT.Hare.Core\AdaskoTheBeAsT.Hare.Core.csproj" />
+    <ProjectReference Include="..\AdaskoTheBeAsT.Hare.Streams\AdaskoTheBeAsT.Hare.Streams.csproj" />
+    <ProjectReference Include="..\AdaskoTheBeAsT.Hare.Amqp\AdaskoTheBeAsT.Hare.Amqp.csproj" />
+    <ProjectReference Include="..\AdaskoTheBeAsT.Hare.Amqp091\AdaskoTheBeAsT.Hare.Amqp091.csproj" />
+  </ItemGroup>
+
+</Project>

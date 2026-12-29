@@ -1,0 +1,8 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <IsPerformanceProject>true</IsPerformanceProject>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+</Project>
