@@ -10,11 +10,13 @@ namespace AdaskoTheBeAsT.Hare.Amqp.Publishing;
 internal readonly struct QueuedMessage
 {
     private readonly byte[]? _copy;
+    private readonly byte[]? _transactionId;
 
     public QueuedMessage(
         ulong key,
-        OutboundMessage message)
-        : this(key, message, copy: null, wasSent: false)
+        OutboundMessage message,
+        byte[]? transactionId = null)
+        : this(key, message, copy: null, wasSent: false, transactionId)
     {
     }
 
@@ -22,22 +24,27 @@ internal readonly struct QueuedMessage
         ulong key,
         OutboundMessage message,
         byte[]? copy,
-        bool wasSent)
+        bool wasSent,
+        byte[]? transactionId)
     {
         Key = key;
         Message = message;
         _copy = copy;
         WasSent = wasSent;
+        _transactionId = transactionId;
     }
 
     public ulong Key { get; }
 
     public OutboundMessage Message { get; }
 
-    /// <summary>Gets a value indicating whether a lost connection may have delivered the message.</summary>
     public bool WasSent { get; }
 
-    /// <summary>Returns the message with its own copy of the content.</summary>
+    public bool IsTransactional => _transactionId is not null;
+
+    public ReadOnlyMemory<byte> TransactionId => _transactionId;
+
+    /// <summary>Returns a copy whose content belongs to it, so that the caller can reuse its own.</summary>
     public QueuedMessage Copy()
     {
         var length = Message.Content.Length;
@@ -48,10 +55,10 @@ internal readonly struct QueuedMessage
 
         var copy = ArrayPool<byte>.Shared.Rent(length);
         Message.Content.Span.CopyTo(copy);
-        return new QueuedMessage(Key, Message.WithContent(copy.AsMemory(0, length)), copy, WasSent);
+        return new QueuedMessage(Key, Message.WithContent(copy.AsMemory(0, length)), copy, WasSent, _transactionId);
     }
 
-    public QueuedMessage AsSent() => new(Key, Message, _copy, wasSent: true);
+    public QueuedMessage AsSent() => new(Key, Message, _copy, wasSent: true, _transactionId);
 
     /// <summary>Gives back the copy, if there is one. Call it once.</summary>
     public void Release()

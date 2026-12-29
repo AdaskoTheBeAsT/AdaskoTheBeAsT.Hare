@@ -76,4 +76,13 @@ internal static partial class AmqpLog
     public static partial void MessageTimedOut(
         ILogger logger,
         string queue);
+
+    [LoggerMessage(
+        411,
+        LogLevel.Error,
+        "The requester for {Address} could not attach.")]
+    public static partial void RequesterStopped(
+        ILogger logger,
+        string address,
+        Exception exception);
 }

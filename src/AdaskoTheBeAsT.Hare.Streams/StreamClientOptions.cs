@@ -91,8 +91,8 @@ public sealed record StreamClientOptions
     public bool VerifyChecksums { get; init; } = true;
 
     /// <summary>
-    /// Gets more codecs for compressed batches. GZip is always there, and so is Zstandard from .NET 11 on. A codec in
-    /// this list replaces a built-in one with the same <see cref="ICompressionCodec.Compression"/>.
+    /// Gets more codecs for compressed batches. GZip, Snappy and LZ4 are built in, and so is Zstandard from .NET 11
+    /// on. A codec in this list replaces a built-in one with the same <see cref="ICompressionCodec.Compression"/>.
     /// </summary>
     public IReadOnlyList<ICompressionCodec> CompressionCodecs { get; init; } = [];
 

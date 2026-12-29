@@ -6,7 +6,7 @@ namespace AdaskoTheBeAsT.Hare.Amqp.Protocol;
 /// <summary>An error that the broker reports for a connection, a session, a link or a message.</summary>
 internal sealed class AmqpErrorInfo
 {
-    private AmqpErrorInfo(
+    internal AmqpErrorInfo(
         string condition,
         string? description,
         AmqpMap? details)

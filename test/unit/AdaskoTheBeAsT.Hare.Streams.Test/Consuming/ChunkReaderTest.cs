@@ -226,9 +226,9 @@ public sealed class ChunkReaderTest
     [Fact]
     public void AnUnknownCompressionNamesTheMissingCodec()
     {
-        var chunk = TestChunk.OfEntries(0, 1, TestChunk.Batch(2, 1, 1, [0])).ToArray();
+        var chunk = TestChunk.OfEntries(0, 1, TestChunk.Batch(5, 1, 1, [0])).ToArray();
 
-        Reading(chunk).Should().Throw<NotSupportedException>().WithMessage("*Snappy*CompressionCodecs*");
+        Reading(chunk).Should().Throw<NotSupportedException>().WithMessage("*5*CompressionCodecs*");
     }
 
     [Fact]

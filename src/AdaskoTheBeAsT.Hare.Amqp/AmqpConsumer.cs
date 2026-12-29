@@ -28,12 +28,15 @@ public sealed class AmqpConsumer : IAsyncDisposable
         Justification = "ShutdownCoreAsync disposes it.")]
     private readonly ActiveStateNotifier? _activeState;
 
+    private readonly ReceiverRecoveryState? _recovery;
+
     [SuppressMessage(
         "Usage",
         "CA2213:Disposable fields should be disposed",
         Justification = "ShutdownCoreAsync disposes it.")]
     private readonly LinkSupervisor<ConsumerLink> _links;
 
+    private readonly Lock _linkGate = new();
     private readonly Lock _gate = new();
 
     [SuppressMessage(
@@ -54,21 +57,22 @@ public sealed class AmqpConsumer : IAsyncDisposable
     {
         _owner = owner;
         Queue = options.Queue;
+        LinkName = options.LinkName ?? $"consumer-{Guid.NewGuid():N}";
         _dispatcher = new ConsumerDispatcher(owner.Context, options, handler);
         _activeState = options.OnActiveChanged is { } onActiveChanged
             ? new ActiveStateNotifier(owner.Context, options.Queue, onActiveChanged)
             : null;
+        _recovery = options.LinkRecovery ? new ReceiverRecoveryState() : null;
         _links = new LinkSupervisor<ConsumerLink>(
             owner,
-            () => new ConsumerLink(
-                ConsumerLinkFactory.Create(options, _dispatcher.ResumeOffset),
-                options.Credit,
-                _dispatcher,
-                _activeState),
-            new Lock());
+            () => CreateLink(options),
+            _linkGate);
     }
 
     public string Queue { get; }
+
+    /// <summary>Gets the AMQP 1.0 link name of this consumer.</summary>
+    public string LinkName { get; }
 
     /// <summary>Gets a task that finishes, without an error, when the consumer is closed.</summary>
     public Task Completion => _completion.Task;
@@ -98,6 +102,34 @@ public sealed class AmqpConsumer : IAsyncDisposable
             {
                 _watcher = Task.Run(WatchAsync, CancellationToken.None);
             }
+        }
+    }
+
+    private ConsumerLink CreateLink(AmqpConsumerOptions options)
+    {
+        var linkName = options.LinkRecovery || options.LinkName is not null
+            ? LinkName
+            : $"consumer-{Guid.NewGuid():N}";
+        if (_recovery is null)
+        {
+            return new ConsumerLink(
+                ConsumerLinkFactory.Create(options, _dispatcher.ResumeOffset, linkName),
+                options.Credit,
+                _dispatcher,
+                _activeState);
+        }
+
+        lock (_linkGate)
+        {
+            var unsettled = _recovery.BuildAttachUnsettled(
+                _owner.Context.Options.MaxFrameSize,
+                out var incomplete);
+            return new ConsumerLink(
+                ConsumerLinkFactory.Create(options, _dispatcher.ResumeOffset, linkName, unsettled, incomplete),
+                options.Credit,
+                _dispatcher,
+                _activeState,
+                _recovery);
         }
     }
 
@@ -147,6 +179,14 @@ public sealed class AmqpConsumer : IAsyncDisposable
         if (_activeState is not null)
         {
             await _activeState.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (_recovery is not null)
+        {
+            lock (_linkGate)
+            {
+                _recovery.ReleaseAll();
+            }
         }
 
         _stop.Dispose();

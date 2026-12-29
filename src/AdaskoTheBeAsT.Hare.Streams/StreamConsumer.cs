@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Core;
+using AdaskoTheBeAsT.Hare.Core.Diagnostics;
 using AdaskoTheBeAsT.Hare.Core.Resilience;
 using AdaskoTheBeAsT.Hare.Core.Transport;
 using AdaskoTheBeAsT.Hare.Streams.Connections;
@@ -212,7 +213,27 @@ public sealed class StreamConsumer : IStreamEntity
         }
 
         _context.Metrics.Consumed();
-        return _handler(_delivery, _handlerToken);
+        return HareTracing.HasListeners
+            ? HandleTracedAsync()
+            : _handler(_delivery, _handlerToken);
+    }
+
+    private async ValueTask HandleTracedAsync()
+    {
+        using var activity = StreamTracing.StartProcess(Stream, _delivery);
+        try
+        {
+            await _handler(_delivery, _handlerToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            if (!(_handlerToken.IsCancellationRequested && exception is OperationCanceledException))
+            {
+                HareTracing.RecordError(activity, exception);
+            }
+
+            throw;
+        }
     }
 
     private FeedStep Advance()

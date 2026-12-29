@@ -105,7 +105,7 @@ public readonly struct AmqpValue : IEquatable<AmqpValue>
     public static AmqpValue FromDouble(double value) =>
         new(AmqpValueKind.Double, BitConverter.DoubleToInt64Bits(value));
 
-    /// <summary>Creates a decimal. Only AMQP 0-9-1 can send it, with up to 32 bits and 28 decimal places.</summary>
+    /// <summary>Creates a decimal. AMQP 1.0 uses IEEE 754-2008 decimal formats; AMQP 0-9-1 supports up to 32 bits and 28 decimal places.</summary>
     public static AmqpValue FromDecimal(decimal value) => new(AmqpValueKind.Decimal, 0, value);
 
     public static AmqpValue FromChar(char value) => new(AmqpValueKind.Char, value);

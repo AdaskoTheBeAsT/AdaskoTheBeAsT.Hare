@@ -8,6 +8,7 @@ using AdaskoTheBeAsT.Hare.Streams.Protocol;
 using AdaskoTheBeAsT.Hare.Streams.Test.Support;
 using AdaskoTheBeAsT.Hare.TestKit;
 using AwesomeAssertions;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Xunit;
 
@@ -192,6 +193,107 @@ public sealed class SuperStreamProducerTest
         attempts.Values.Should().Contain(error => error == null).And.Contain(error => error is HareException);
         var successes = attempts.Values.Count(error => error is null);
         broker.Stored.Should().HaveCount(successes);
+    }
+
+    [Fact(Timeout = Limits.Test)]
+    public async Task NewlyAddedPartitionsAreDiscoveredPeriodicallyAsync()
+    {
+        var time = new FakeTimeProvider();
+        var broker = CreateBroker();
+        await using var client = broker.CreateClient(time: time);
+        await using var producer = await client.CreateSuperStreamProducerAsync(
+            new SuperStreamProducerOptions("s")
+            {
+                PartitionRefreshInterval = TimeSpan.FromSeconds(10),
+            });
+        producer.Partitions.Should().Equal("s-0", "s-1", "s-2");
+
+        broker.Script.Partitions = ["s-0", "s-1", "s-2", "s-3"];
+        time.Advance(TimeSpan.FromSeconds(10));
+
+        await Eventually.TrueAsync(() => producer.Partitions.Count == 4, "the fourth partition is discovered");
+        producer.Partitions.Should().Equal("s-0", "s-1", "s-2", "s-3");
+
+        for (var i = 0; i < 64; i++)
+        {
+            await producer.PublishAsync(
+                new string('k', i + 1),
+                new[]
+                {
+                    (byte)i,
+                });
+        }
+
+        broker.Stored.Select(static message => message.PublisherId).Distinct().Should().HaveCount(4);
+        await producer.DisposeAsync();
+        await client.DisposeAsync();
+        broker.Transports.OpenCount.Should().Be(0);
+    }
+
+    [Fact(Timeout = Limits.Test)]
+    public async Task BindingKeyRouterDiscoversAddedPartitionOnDemandAndInvalidatesCacheAsync()
+    {
+        var broker = CreateBroker();
+        broker.Script.Route = ["s-1"];
+        await using var client = broker.CreateClient();
+        await using var producer = await client.CreateSuperStreamProducerAsync(
+            new SuperStreamProducerOptions("s")
+            {
+                Router = new BindingKeyPartitionRouter(),
+                PartitionRefreshInterval = TimeSpan.Zero,
+            });
+
+        await producer.PublishAsync("eu", "first"u8.ToArray());
+
+        broker.Script.Partitions = ["s-0", "s-1", "s-2", "s-3"];
+        broker.Script.Route = ["s-3"];
+
+        // Unknown partition returned by broker triggers on-demand discovery and clears cached routes.
+        await producer.PublishAsync("apac", "second"u8.ToArray());
+        producer.Partitions.Should().Equal("s-0", "s-1", "s-2", "s-3");
+
+        // Previously cached key "eu" is re-queried after topology changed.
+        await producer.PublishAsync("eu", "third"u8.ToArray());
+
+        broker.Stored.Should().HaveCount(3);
+        broker.Connections.First().Get(StreamCommandKey.Route).Should().HaveCount(3);
+    }
+
+    [Fact(Timeout = Limits.Test)]
+    public async Task PeriodicRefreshSurvivesTransientErrorsAndRecoversAsync()
+    {
+        var time = new FakeTimeProvider();
+        var broker = CreateBroker();
+        await using var client = broker.CreateClient(time: time);
+        await using var producer = await client.CreateSuperStreamProducerAsync(
+            new SuperStreamProducerOptions("s")
+            {
+                PartitionRefreshInterval = TimeSpan.FromSeconds(5),
+            });
+
+        broker.Script.Codes[StreamCommandKey.Partitions] = 17;
+        time.Advance(TimeSpan.FromSeconds(5));
+        await Eventually.TrueAsync(
+            () => broker.Connections.First().Get(StreamCommandKey.Partitions).Length >= 2,
+            "the failing poll runs");
+
+        broker.Script.Codes.TryRemove(StreamCommandKey.Partitions, out _);
+        broker.Script.Partitions = ["s-0", "s-1", "s-2", "s-3"];
+        time.Advance(TimeSpan.FromSeconds(5));
+
+        await Eventually.TrueAsync(() => producer.Partitions.Count == 4, "the next poll discovers the partition");
+        producer.Partitions.Should().Equal("s-0", "s-1", "s-2", "s-3");
+    }
+
+    [Fact]
+    public void NegativePartitionRefreshIntervalIsRejected()
+    {
+        var options = new SuperStreamProducerOptions("s")
+        {
+            PartitionRefreshInterval = TimeSpan.FromSeconds(-1),
+        };
+
+        FluentActions.Invoking(() => options.Validate()).Should().Throw<ArgumentOutOfRangeException>();
     }
 
     private static TestBroker CreateBroker() =>

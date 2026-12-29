@@ -11,6 +11,8 @@ internal sealed class CompressionCodecs
     public CompressionCodecs(IEnumerable<ICompressionCodec> additional)
     {
         Add(new GZipCompressionCodec());
+        Add(new SnappyCompressionCodec());
+        Add(new Lz4CompressionCodec());
 #if NET11_0_OR_GREATER
         Add(new ZstandardCompressionCodec());
 #endif

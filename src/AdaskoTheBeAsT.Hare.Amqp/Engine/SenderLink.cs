@@ -67,6 +67,74 @@ internal abstract class SenderLink : AmqpLink
         out OutboundFlush flush) =>
         TrySendCore(in message, ref offset, deferFlush: true, out flush);
 
+    /// <summary>Sends a message with explicit delivery-tag, transaction, resume flag, or state. The caller holds the gate.</summary>
+    public bool TrySendCustom(
+        in OutboundMessage message,
+        ref long offset,
+        ReadOnlyMemory<byte> deliveryTag,
+        ReadOnlyMemory<byte> transactionId,
+        bool isResumed,
+        DeliveryState? state,
+        bool? settledOverride,
+        bool deferFlush,
+        out OutboundFlush flush)
+    {
+        flush = default;
+        var isStart = offset == 0;
+        if (!IsOpen
+            || Session.SendWindow == 0
+            || (isStart && _credit == 0))
+        {
+            return false;
+        }
+
+        var maxFrameSize = Session.MaxFrameSize;
+        var hasState = state is not null || !transactionId.IsEmpty;
+        var needed = TransferFrame.CountFrames(
+            message.Length - offset,
+            maxFrameSize,
+            deliveryTag.Length,
+            transactionId.Length,
+            hasState);
+        var count = (int)Math.Min(needed, Session.SendWindow);
+        var transfer = new TransferFrame
+        {
+            Channel = Session.Channel,
+            Handle = Handle,
+            DeliveryId = isStart ? _deliveryCount : unchecked(_deliveryCount - 1),
+            IsSettled = settledOverride ?? Definition.IsPreSettled,
+            Message = message,
+            Offset = offset,
+            FrameCount = count,
+            MaxFrameSize = maxFrameSize,
+            DeliveryTag = deliveryTag,
+            TransactionId = transactionId,
+            IsResumed = isResumed,
+            State = state,
+        };
+        var sent = deferFlush
+            ? Session.TryEnqueue(transfer, count, out flush)
+            : Session.TrySend(transfer);
+        if (!sent)
+        {
+            return false;
+        }
+
+        if (isStart)
+        {
+            _deliveryCount = unchecked(_deliveryCount + 1);
+            _credit--;
+        }
+
+        var capacity = TransferFrame.GetCapacity(
+            maxFrameSize,
+            deliveryTag.Length,
+            transactionId.Length,
+            hasState);
+        offset += (long)count * capacity;
+        return count == needed;
+    }
+
     /// <summary>
     /// Enqueues a prefix of single-frame messages in one outbound write without flushing yet. The caller holds the gate
     /// and flushes <paramref name="flush"/> after releasing it.

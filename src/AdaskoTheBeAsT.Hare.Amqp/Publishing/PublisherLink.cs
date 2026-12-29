@@ -12,18 +12,18 @@ internal sealed class PublisherLink
     : SenderLink,
         ISupervisedConnection
 {
+    private const uint UnsettledStateDurability = 2;
+    private const string NeverExpiryPolicy = "never";
+
     private readonly PublishPipeline _pipeline;
 
     public PublisherLink(
         PublishPipeline pipeline,
-        AmqpAddress? address)
-        : base(
-            new LinkDefinition
-            {
-                Name = $"publisher-{Guid.NewGuid():N}",
-                IsReceiver = false,
-                TargetAddress = address?.ToString(),
-            })
+        AmqpAddress? address,
+        string linkName,
+        bool linkRecovery,
+        int maxFrameSize)
+        : base(CreateDefinition(pipeline, address, linkName, linkRecovery, maxFrameSize))
     {
         _pipeline = pipeline;
     }
@@ -35,11 +35,41 @@ internal sealed class PublisherLink
     protected override HareException? OnAttached(AttachPerformative attach)
     {
         var refusal = base.OnAttached(attach);
-        _pipeline.Attach(this);
+        _pipeline.Attach(this, attach);
         return refusal;
     }
 
     protected override void SendWaiting() => _pipeline.SendWaiting();
 
     protected override void OnClosed(HareException reason) => _pipeline.Detach(this, reason);
+
+    private static LinkDefinition CreateDefinition(
+        PublishPipeline pipeline,
+        AmqpAddress? address,
+        string linkName,
+        bool linkRecovery,
+        int maxFrameSize)
+    {
+        if (!linkRecovery)
+        {
+            return new LinkDefinition
+            {
+                Name = linkName,
+                IsReceiver = false,
+                TargetAddress = address?.ToString(),
+            };
+        }
+
+        var unsettled = pipeline.BuildAttachUnsettled(maxFrameSize, out var incomplete);
+        return new LinkDefinition
+        {
+            Name = linkName,
+            IsReceiver = false,
+            TargetAddress = address?.ToString(),
+            TargetDurability = UnsettledStateDurability,
+            TargetExpiryPolicy = NeverExpiryPolicy,
+            Unsettled = unsettled,
+            IncompleteUnsettled = incomplete,
+        };
+    }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +20,7 @@ internal sealed class BrokerConnection
     private readonly Lock _gate = new();
     private readonly Dictionary<ushort, BrokerSession> _sessions = [];
     private readonly ConcurrentDictionary<(ushort Channel, uint Handle), BrokerLink> _links = new();
+    private int _nextTxnId;
 
     public BrokerConnection(
         FakeBroker broker,
@@ -102,18 +104,22 @@ internal sealed class BrokerConnection
         BrokerLink link,
         AmqpMessage message,
         bool isSettled = false,
-        int parts = 1)
+        int parts = 1,
+        byte[]? deliveryTag = null,
+        bool isResumed = false)
     {
         using var writer = new PooledBufferWriter();
         message.Write(writer);
-        return DeliverEncoded(link, writer.WrittenSpan.ToArray(), isSettled, parts);
+        return DeliverEncoded(link, writer.WrittenSpan.ToArray(), isSettled, parts, deliveryTag, isResumed);
     }
 
     public uint DeliverEncoded(
         BrokerLink link,
         byte[] encoded,
         bool isSettled = false,
-        int parts = 1)
+        int parts = 1,
+        byte[]? deliveryTag = null,
+        bool isResumed = false)
     {
         lock (_gate)
         {
@@ -121,21 +127,20 @@ internal sealed class BrokerConnection
             var deliveryId = session.NextDeliveryId;
             session.NextDeliveryId = unchecked(deliveryId + 1);
             link.DeliveryCount = unchecked(link.DeliveryCount + 1);
-            var size = (encoded.Length + parts - 1) / parts;
+            var size = encoded.Length == 0 ? 0 : (encoded.Length + parts - 1) / parts;
+            var tag = deliveryTag ?? [1];
             for (var part = 0; part < parts; part++)
             {
                 session.NextOutgoingId = unchecked(session.NextOutgoingId + 1);
-                AmqpValue[] fields =
-                    [link.Handle, AmqpValue.Null, AmqpValue.Null, AmqpValue.Null, isSettled, part < parts - 1];
+                var fields = CreateTransferFields(link.Handle, isSettled, part < parts - 1, isResumed);
                 if (part == 0)
                 {
-                    byte[] tag = [1];
                     fields[1] = deliveryId;
                     fields[2] = tag;
                     fields[3] = 0u;
                 }
 
-                var payload = encoded.Skip(part * size).Take(size).ToArray();
+                var payload = size == 0 ? [] : encoded.Skip(part * size).Take(size).ToArray();
                 SendRaw(BrokerFrame.Encode(link.Channel, PerformativeCode.Transfer, fields, payload));
             }
 
@@ -159,6 +164,26 @@ internal sealed class BrokerConnection
             true,
             error.IsNull ? BrokerFrame.Describe(outcome) : BrokerFrame.Describe(outcome, error));
 
+    /// <summary>Answers a transactional transfer with <c>transactional-state</c>.</summary>
+    public void SettleTransactional(
+        BrokerLink link,
+        uint first,
+        uint? last,
+        byte[] transactionId,
+        ulong outcome,
+        AmqpValue error = default)
+    {
+        var inner = error.IsNull ? BrokerFrame.Describe(outcome) : BrokerFrame.Describe(outcome, error);
+        Send(
+            link.Channel,
+            PerformativeCode.Disposition,
+            true,
+            first,
+            last is { } end ? end : AmqpValue.Null,
+            true,
+            BrokerFrame.Describe(PerformativeCode.TransactionalState, transactionId, inner));
+    }
+
     public void Respond(
         ushort channel,
         AmqpValue correlationId,
@@ -172,7 +197,7 @@ internal sealed class BrokerConnection
                 Properties = new AmqpProperties
                 {
                     CorrelationId = correlationId,
-                    Subject = response.Status.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Subject = response.Status.ToString(CultureInfo.InvariantCulture),
                     To = "$me",
                 },
                 ValueBody = response.Body,
@@ -207,7 +232,11 @@ internal sealed class BrokerConnection
                 break;
             case PerformativeCode.Detach:
                 _links.TryRemove((frame.Channel, (uint)frame[0].AsInt64()), out _);
-                Send(frame.Channel, PerformativeCode.Detach, frame[0], true);
+                Send(
+                    frame.Channel,
+                    PerformativeCode.Detach,
+                    frame[0],
+                    frame[1].IsNull ? AmqpValue.FromBoolean(value: true) : frame[1]);
                 break;
             case PerformativeCode.End:
                 RemoveSession(frame.Channel);
@@ -245,8 +274,15 @@ internal sealed class BrokerConnection
     public void Detach(
         ushort channel,
         uint handle,
-        string condition) =>
-        Send(channel, PerformativeCode.Detach, handle, true, BrokerFrame.Error(condition));
+        string condition,
+        bool closed = true) =>
+        Send(channel, PerformativeCode.Detach, handle, closed, BrokerFrame.Error(condition));
+
+    /// <summary>Suspends a link without closing its terminus (<c>closed=false</c>).</summary>
+    public void SuspendLink(
+        ushort channel,
+        uint handle) =>
+        Send(channel, PerformativeCode.Detach, handle, false);
 
     /// <summary>Ends a session with an error, as RabbitMQ does for a missing queue.</summary>
     public void EndSession(
@@ -270,7 +306,110 @@ internal sealed class BrokerConnection
         }
     }
 
+    /// <summary>Registers the link and replies with an Attach performative, optionally including an unsettled map.</summary>
+    public BrokerLink AcceptAttach(
+        BrokerFrame frame,
+        AmqpMap? unsettled = null,
+        bool incompleteUnsettled = false)
+    {
+        var isClientSender = !frame[2].AsBoolean();
+        var source = frame[5].AsDescribed().Value.AsList();
+        var targetDescribed = frame[6].AsDescribed();
+        var isCoordinator = targetDescribed.Descriptor.AsUInt64() == PerformativeCode.Coordinator;
+        var isDynamicSource = !isClientSender && source.Count > 4 && !source[4].IsNull && source[4].AsBoolean();
+        var (address, responseSource) = ResolveAttachTarget(
+            frame,
+            source,
+            targetDescribed.Value.AsList(),
+            isClientSender,
+            isCoordinator,
+            isDynamicSource);
+
+        var link = new BrokerLink
+        {
+            Channel = frame.Channel,
+            Handle = (uint)frame[1].AsInt64(),
+            Name = frame[0].AsString(),
+            IsClientSender = isClientSender,
+            Address = address,
+            IsCoordinator = isCoordinator,
+            IsDynamicSource = isDynamicSource,
+            Filter = source.Count > 7 && !source[7].IsNull ? source[7].AsMap() : null,
+            Properties = frame[13].IsNull ? null : frame[13].AsMap(),
+            DeliveryCount = isClientSender ? (uint)frame[9].AsInt64() : _broker.InitialSequenceNumber,
+        };
+        lock (_gate)
+        {
+            _links[(link.Channel, link.Handle)] = link;
+            Send(
+                frame.Channel,
+                PerformativeCode.Attach,
+                frame[0],
+                frame[1],
+                isClientSender,
+                frame[3],
+                frame[4],
+                responseSource,
+                frame[6],
+                unsettled is null ? AmqpValue.Null : unsettled,
+                incompleteUnsettled ? AmqpValue.FromBoolean(value: true) : AmqpValue.Null,
+                isClientSender ? AmqpValue.Null : link.DeliveryCount,
+                _broker.MaxMessageSize);
+            if (isClientSender)
+            {
+                SendCredit(link, _broker.LinkCredit, _broker.SessionWindow);
+            }
+        }
+
+        return link;
+    }
+
+    private static AmqpValue[] CreateTransferFields(
+        uint handle,
+        bool isSettled,
+        bool hasMore,
+        bool isResumed)
+    {
+        if (isResumed)
+        {
+            return
+            [
+                handle,
+                AmqpValue.Null,
+                AmqpValue.Null,
+                AmqpValue.Null,
+                isSettled,
+                hasMore,
+                AmqpValue.Null,
+                AmqpValue.Null,
+                true,
+            ];
+        }
+
+        return [handle, AmqpValue.Null, AmqpValue.Null, AmqpValue.Null, isSettled, hasMore];
+    }
+
     private static uint? ToUInt32(AmqpValue value) => value.IsNull ? null : (uint)value.AsInt64();
+
+    private static byte[]? ExtractTransactionId(AmqpValue stateField)
+    {
+        if (stateField.IsNull
+            || stateField.Kind != AmqpValueKind.Described)
+        {
+            return null;
+        }
+
+        var described = stateField.AsDescribed();
+        if (described.Descriptor.AsUInt64() != PerformativeCode.TransactionalState)
+        {
+            return null;
+        }
+
+        var fields = described.Value.AsList();
+        return fields.Count > 0 && fields[0].Kind == AmqpValueKind.Binary
+            ? fields[0].AsBinary().ToArray()
+            : null;
+    }
 
     private async Task<BrokerFrame?> ReadAsync(CancellationToken cancellationToken)
     {
@@ -343,44 +482,33 @@ internal sealed class BrokerConnection
         }
     }
 
-    private void OnAttach(BrokerFrame frame)
+    private void OnAttach(BrokerFrame frame) => _ = AcceptAttach(frame);
+
+    private (string? Address, AmqpValue ResponseSource) ResolveAttachTarget(
+        BrokerFrame frame,
+        IReadOnlyList<AmqpValue> source,
+        IReadOnlyList<AmqpValue> target,
+        bool isClientSender,
+        bool isCoordinator,
+        bool isDynamicSource)
     {
-        var isClientSender = !frame[2].AsBoolean();
-        var source = frame[5].AsDescribed().Value.AsList();
-        var target = frame[6].AsDescribed().Value.AsList();
-        var address = isClientSender ? target[0] : source[0];
-        var link = new BrokerLink
+        if (isCoordinator)
         {
-            Channel = frame.Channel,
-            Handle = (uint)frame[1].AsInt64(),
-            IsClientSender = isClientSender,
-            Address = address.IsNull ? null : address.AsString(),
-            Filter = source.Count > 7 && !source[7].IsNull ? source[7].AsMap() : null,
-            Properties = frame[13].IsNull ? null : frame[13].AsMap(),
-            DeliveryCount = isClientSender ? (uint)frame[9].AsInt64() : _broker.InitialSequenceNumber,
-        };
-        lock (_gate)
-        {
-            _links[(link.Channel, link.Handle)] = link;
-            Send(
-                frame.Channel,
-                PerformativeCode.Attach,
-                frame[0],
-                frame[1],
-                isClientSender,
-                frame[3],
-                frame[4],
-                frame[5],
-                frame[6],
-                AmqpValue.Null,
-                AmqpValue.Null,
-                isClientSender ? AmqpValue.Null : link.DeliveryCount,
-                _broker.MaxMessageSize);
-            if (isClientSender)
-            {
-                SendCredit(link, _broker.LinkCredit, _broker.SessionWindow);
-            }
+            return (null, frame[5]);
         }
+
+        if (isDynamicSource)
+        {
+            var generated = string.Create(
+                CultureInfo.InvariantCulture,
+                $"/queues/amq.rabbitmq.reply-to.{_broker.NextReplyQueueId()}");
+            var updatedSource = source.ToArray();
+            updatedSource[0] = generated;
+            return (generated, BrokerFrame.Describe(PerformativeCode.Source, updatedSource));
+        }
+
+        var rawAddress = isClientSender ? target[0] : source[0];
+        return (rawAddress.IsNull ? null : rawAddress.AsString(), frame[5]);
     }
 
     private void OnFlow(BrokerFrame frame)
@@ -401,7 +529,17 @@ internal sealed class BrokerConnection
             var session = _sessions[frame.Channel];
             session.NextIncomingId = unchecked(session.NextIncomingId + 1);
             session.TransfersSinceFlow++;
-            session.PartialDeliveryId = ToUInt32(frame[1]) ?? session.PartialDeliveryId;
+            if (session.PartialFrames == 0)
+            {
+                session.PartialDeliveryId = ToUInt32(frame[1]) ?? session.PartialDeliveryId;
+                session.PartialDeliveryTag = frame[2].Kind == AmqpValueKind.Binary
+                    ? frame[2].AsBinary().ToArray()
+                    : null;
+                session.PartialTransactionId = ExtractTransactionId(frame[7]);
+                session.PartialIsResumed = !frame[8].IsNull && frame[8].AsBoolean();
+                session.PartialIsSettled = !frame[4].IsNull && frame[4].AsBoolean();
+            }
+
             session.PartialMessage.AddRange(frame.Payload);
             session.PartialFrames++;
             if (!frame[5].AsBoolean())
@@ -410,9 +548,17 @@ internal sealed class BrokerConnection
                     link,
                     session.PartialDeliveryId,
                     session.PartialFrames,
-                    session.PartialMessage.ToArray());
+                    session.PartialMessage.ToArray(),
+                    session.PartialDeliveryTag,
+                    session.PartialTransactionId,
+                    session.PartialIsResumed,
+                    session.PartialIsSettled);
                 session.PartialMessage.Clear();
                 session.PartialFrames = 0;
+                session.PartialDeliveryTag = null;
+                session.PartialTransactionId = null;
+                session.PartialIsResumed = false;
+                session.PartialIsSettled = false;
                 session.MessagesSinceFlow++;
                 link.DeliveryCount = unchecked(link.DeliveryCount + 1);
             }
@@ -434,11 +580,47 @@ internal sealed class BrokerConnection
     private void OnMessage(BrokerMessage message)
     {
         Messages.Enqueue(message);
-        if (string.Equals(message.Link.Address, "/management", StringComparison.Ordinal))
+        if (message.Link.IsCoordinator)
+        {
+            OnCoordinatorCommand(message);
+        }
+        else if (string.Equals(message.Link.Address, "/management", StringComparison.Ordinal))
         {
             OnRequest(message);
         }
-        else if (_broker.AcceptsMessages)
+        else if (_broker.AcceptsMessages
+                 && !message.IsSettled)
+        {
+            if (message.TransactionId is { } txnId)
+            {
+                SettleTransactional(message.Link, message.DeliveryId, last: null, txnId, PerformativeCode.Accepted);
+            }
+            else
+            {
+                Settle(message.Link, message.DeliveryId, last: null, PerformativeCode.Accepted);
+            }
+        }
+    }
+
+    private void OnCoordinatorCommand(BrokerMessage message)
+    {
+        var view = AmqpMessageView.Parse(message.Encoded);
+        var described = view.ValueBody.AsDescribed();
+        var code = described.Descriptor.AsUInt64();
+        if (code == PerformativeCode.Declare)
+        {
+            var id = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(id, Interlocked.Increment(ref _nextTxnId));
+            Send(
+                message.Link.Channel,
+                PerformativeCode.Disposition,
+                true,
+                message.DeliveryId,
+                AmqpValue.Null,
+                true,
+                BrokerFrame.Describe(PerformativeCode.Declared, id));
+        }
+        else if (code == PerformativeCode.Discharge)
         {
             Settle(message.Link, message.DeliveryId, last: null, PerformativeCode.Accepted);
         }

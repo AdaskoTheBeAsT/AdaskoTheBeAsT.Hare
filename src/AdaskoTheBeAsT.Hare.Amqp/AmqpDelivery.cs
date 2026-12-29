@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using AdaskoTheBeAsT.Hare.Amqp.Consuming;
 using AdaskoTheBeAsT.Hare.Amqp.Protocol;
+using AdaskoTheBeAsT.Hare.Amqp.Transactions;
 using AdaskoTheBeAsT.Hare.Core.Messages;
 
 namespace AdaskoTheBeAsT.Hare.Amqp;
@@ -15,6 +16,7 @@ public sealed class AmqpDelivery
 {
     private const int Unsettled = 0;
     private const int Settled = 1;
+    private const int TransactionPending = 2;
 
     private readonly bool _isPreSettled;
     private ConsumerLink? _link;
@@ -76,13 +78,29 @@ public sealed class AmqpDelivery
     /// </summary>
     public void Accept() => Settle(SettleAction.Accept, annotations: null);
 
+    /// <summary>Retires the message as accepted inside <paramref name="transaction"/>.</summary>
+    public void Accept(AmqpTransaction transaction) =>
+        RetireInTransaction(transaction, SettleAction.Accept, annotations: null);
+
     /// <summary>Dead-letters the message, or drops it when the queue has no dead letter exchange.</summary>
     /// <param name="annotations">Annotations to add. The names must start with <c>x-</c>. Only quorum queues keep them.</param>
     public void Discard(AmqpMap? annotations = null) => Settle(SettleAction.Discard, annotations);
 
+    /// <summary>Retires the message as discarded inside <paramref name="transaction"/>.</summary>
+    public void Discard(
+        AmqpTransaction transaction,
+        AmqpMap? annotations = null) =>
+        RetireInTransaction(transaction, SettleAction.Discard, annotations);
+
     /// <summary>Gives the message back to the queue without counting a failure.</summary>
     /// <param name="annotations">Annotations to add. The names must start with <c>x-</c>. Only quorum queues keep them.</param>
     public void Requeue(AmqpMap? annotations = null) => Settle(SettleAction.Release, annotations);
+
+    /// <summary>Retires the message as requeued inside <paramref name="transaction"/>.</summary>
+    public void Requeue(
+        AmqpTransaction transaction,
+        AmqpMap? annotations = null) =>
+        RetireInTransaction(transaction, SettleAction.Release, annotations);
 
     [SuppressMessage(
         "Concurrency",
@@ -100,11 +118,25 @@ public sealed class AmqpDelivery
         Volatile.Write(ref _state, Unsettled);
     }
 
+    /// <summary>Updates the link and delivery-id after AMQP 1.0 link recovery resumes an in-flight delivery.</summary>
+    internal void Rebind(
+        ConsumerLink link,
+        uint deliveryId)
+    {
+        _link = link;
+        _deliveryId = deliveryId;
+    }
+
     /// <summary>Claims the settlement of the message unless that was done before.</summary>
     internal bool TryClaimSettlement() => Interlocked.CompareExchange(ref _state, Settled, Unsettled) == Unsettled;
 
     /// <summary>Settles the message unless that was done before.</summary>
     internal bool TrySettle(SettleAction action) => TrySettle(action, annotations: null);
+
+    internal void CompleteTransactionalSettlement() => Volatile.Write(ref _state, Settled);
+
+    internal void RevertTransactionalSettlement() =>
+        Interlocked.CompareExchange(ref _state, Unsettled, TransactionPending);
 
     /// <summary>Makes the content unusable, because the handler returned and its memory is reused.</summary>
     internal void CloseContent()
@@ -145,6 +177,42 @@ public sealed class AmqpDelivery
         }
     }
 
+    private void RetireInTransaction(
+        AmqpTransaction transaction,
+        SettleAction action,
+        AmqpMap? annotations)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        transaction.EnsureActive();
+        if (_isPreSettled)
+        {
+            throw new InvalidOperationException("The broker settled the message when it was sent.");
+        }
+
+        if (annotations is not null)
+        {
+            ValidateAnnotations(annotations);
+        }
+
+        if (Interlocked.CompareExchange(ref _state, TransactionPending, Unsettled) != Unsettled)
+        {
+            throw new InvalidOperationException("The message was already settled or retired in a transaction.");
+        }
+
+        var link = _link!;
+        var deliveryId = _deliveryId;
+        try
+        {
+            link.RetireInTransaction(deliveryId, action, annotations, transaction);
+            transaction.RegisterRetired(new RetiredDelivery(this, link, deliveryId, action, annotations));
+        }
+        catch
+        {
+            Volatile.Write(ref _state, Unsettled);
+            throw;
+        }
+    }
+
     private bool TrySettle(
         SettleAction action,
         AmqpMap? annotations)
@@ -156,7 +224,7 @@ public sealed class AmqpDelivery
 
         try
         {
-            _link!.Settle(_deliveryId, action, annotations);
+            _link!.Settle(_deliveryId, action, annotations, this);
             return true;
         }
         catch (ArgumentException)

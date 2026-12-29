@@ -31,6 +31,9 @@ internal abstract class ReceiverLink : AmqpLink
         _credit = credit;
     }
 
+    /// <summary>Gets a value indicating whether delivery tags and resumed transfers are tracked for link recovery.</summary>
+    protected virtual bool TracksDeliveryTags => false;
+
     public override void OnFlow(FlowPerformative flow)
     {
         if (flow.Echo)
@@ -41,17 +44,35 @@ internal abstract class ReceiverLink : AmqpLink
 
     public override void OnTransfer(
         TransferPerformative transfer,
+        ReadOnlySpan<byte> deliveryTag,
         ReceivedFrame frame,
         int payloadStart)
     {
         if (_assembly is null)
         {
             StartMessage(transfer);
+            if (TracksDeliveryTags
+                && transfer.IsResumed
+                && !transfer.IsAborted
+                && OnResumedTransfer(transfer, _deliveryId, deliveryTag, frame, payloadStart))
+            {
+                return;
+            }
+
+            if (TracksDeliveryTags && !transfer.IsAborted)
+            {
+                OnDeliveryStarted(_deliveryId, deliveryTag);
+            }
         }
 
         if (transfer.IsAborted)
         {
             DropAssembly();
+            if (TracksDeliveryTags)
+            {
+                OnPartialAborted(_deliveryId);
+            }
+
             CompleteOne();
             return;
         }
@@ -92,6 +113,52 @@ internal abstract class ReceiverLink : AmqpLink
     /// holds the gate.
     /// </summary>
     protected abstract void OnMessage(in ReceivedMessage message);
+
+    /// <summary>
+    /// Handles a resumed transfer (<c>resume=true</c>). Returns <see langword="true"/> when the transfer is fully
+    /// handled and should not continue into normal payload assembly/delivery.
+    /// </summary>
+    protected virtual bool OnResumedTransfer(
+        TransferPerformative transfer,
+        uint deliveryId,
+        ReadOnlySpan<byte> deliveryTag,
+        ReceivedFrame frame,
+        int payloadStart) =>
+        false;
+
+    /// <summary>Records the delivery tag of a newly started delivery when <see cref="TracksDeliveryTags"/> is enabled.</summary>
+    protected virtual void OnDeliveryStarted(
+        uint deliveryId,
+        ReadOnlySpan<byte> deliveryTag)
+    {
+    }
+
+    /// <summary>Notifies the subclass that a partially received delivery was aborted.</summary>
+    protected virtual void OnPartialAborted(uint deliveryId)
+    {
+    }
+
+    /// <summary>Detaches any in-progress multi-frame assembly buffer for link recovery, transferring ownership to the caller.</summary>
+    protected ReceiveBlock? DetachAssembly(
+        out uint deliveryId,
+        out int assembledLength)
+    {
+        deliveryId = _deliveryId;
+        assembledLength = _assembledLength;
+        var block = _assembly;
+        _assembly = null;
+        _assembledLength = 0;
+        return block;
+    }
+
+    /// <summary>Restores a previously saved partial assembly buffer before appending resumed frames.</summary>
+    protected void RestoreAssembly(
+        ReceiveBlock block,
+        int assembledLength)
+    {
+        _assembly = block;
+        _assembledLength = assembledLength;
+    }
 
     /// <summary>Gives the place of a finished message to a new one. The caller holds the gate.</summary>
     protected void CompleteOne() => CompleteMany(1);

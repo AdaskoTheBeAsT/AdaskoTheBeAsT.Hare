@@ -48,6 +48,8 @@ internal sealed class AmqpSession
 
     public Lock Gate { get; }
 
+    public ConnectionEngine Engine => _engine;
+
     public FrameConnection Frames => _engine.Frames;
 
     public int MaxFrameSize => _engine.MaxFrameSize;
@@ -106,17 +108,26 @@ internal sealed class AmqpSession
     }
 
     /// <summary>Ends the session and waits for the answer of the broker within the time limit.</summary>
-    public async Task CloseAsync()
+    public Task CloseAsync()
     {
         Abandon();
-        var context = _engine.Context;
-        await _ended.Task
-            .WaitAsync(context.Options.CloseTimeout, context.TimeProvider)
-            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        if (!_ended.Task.IsCompleted)
+        return WaitForEndAsync();
+    }
+
+    /// <summary>Suspends all links (<c>closed=false</c>) and ends the session so durable termini survive.</summary>
+    public Task SuspendAsync()
+    {
+        lock (Gate)
         {
-            AmqpLog.EndNotAnswered(context.Logger, Channel);
+            SendEnd(
+                new ConnectionClosedException("The link was suspended by this client.")
+                {
+                    IsClientInitiated = true,
+                },
+                closed: false);
         }
+
+        return WaitForEndAsync();
     }
 
     /// <summary>Sends one or more transfer frames. The caller holds <see cref="Gate"/> and checked the window.</summary>
@@ -259,6 +270,7 @@ internal sealed class AmqpSession
 
     public void OnTransfer(
         TransferPerformative transfer,
+        ReadOnlySpan<byte> deliveryTag,
         ReceivedFrame frame,
         int payloadStart)
     {
@@ -276,7 +288,7 @@ internal sealed class AmqpSession
 
             _nextIncomingId = unchecked(_nextIncomingId + 1);
             _incomingWindow--;
-            FindLink(transfer.Handle).OnTransfer(transfer, frame, payloadStart);
+            FindLink(transfer.Handle).OnTransfer(transfer, deliveryTag, frame, payloadStart);
             if (_incomingWindow <= IncomingWindow / 2)
             {
                 _incomingWindow = IncomingWindow;
@@ -310,7 +322,7 @@ internal sealed class AmqpSession
             }
 
             if (!disposition.IsSettled
-                && disposition.Outcome is not null)
+                && (disposition.Outcome is not null || disposition.DeclaredTransactionId is not null))
             {
                 Frames.TryWrite(new SettledFrame(Channel, disposition.First, disposition.Last));
             }
@@ -322,7 +334,7 @@ internal sealed class AmqpSession
         lock (Gate)
         {
             // The links of a session belong together, so the end of one ends all.
-            SendEnd(ToReason(detach.Error, "the link"));
+            SendEnd(ToReason(detach.Error, "the link"), closed: detach.Closed);
         }
     }
 
@@ -362,7 +374,21 @@ internal sealed class AmqpSession
             ? new ConnectionClosedException($"The broker closed {what}.")
             : error.ToException(what);
 
-    private void SendEnd(HareException reason)
+    private async Task WaitForEndAsync()
+    {
+        var context = _engine.Context;
+        await _ended.Task
+            .WaitAsync(context.Options.CloseTimeout, context.TimeProvider)
+            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!_ended.Task.IsCompleted)
+        {
+            AmqpLog.EndNotAnswered(context.Logger, Channel);
+        }
+    }
+
+    private void SendEnd(
+        HareException reason,
+        bool closed = true)
     {
         if (_state is SessionState.Ending or SessionState.Ended)
         {
@@ -372,7 +398,7 @@ internal sealed class AmqpSession
         _state = SessionState.Ending;
         foreach (var link in _links.Where(link => link.RemoteHandle is not null))
         {
-            Frames.TryWrite(new DetachFrame(Channel, link.Handle));
+            Frames.TryWrite(new DetachFrame(Channel, link.Handle, closed));
         }
 
         Frames.TryWrite(new EndFrame(Channel));

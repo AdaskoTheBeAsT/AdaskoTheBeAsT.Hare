@@ -11,10 +11,13 @@ namespace AdaskoTheBeAsT.Hare.Amqp.Protocol;
 [StructLayout(LayoutKind.Auto)]
 internal readonly struct TransferFrame : IOutboundFrame
 {
-    /// <summary>More than the frame header and the performative ever need.</summary>
+    /// <summary>More than the frame header and the standard 6-field performative ever need.</summary>
     public const int Overhead = 40;
 
-    private const int FieldCount = 6;
+    private const int StandardFieldCount = 6;
+    private const int StateFieldCount = 8;
+    private const int ResumeFieldCount = 9;
+    private const int ExtraStateOverhead = 64;
     private const byte DataOffset = 2;
     private const byte UInt0 = 0x43;
     private const byte SmallUInt = 0x52;
@@ -37,8 +40,32 @@ internal readonly struct TransferFrame : IOutboundFrame
 
     public required int MaxFrameSize { get; init; }
 
-    /// <summary>Returns the number of message bytes that fit into one frame.</summary>
+    /// <summary>Gets an explicit delivery tag, or empty to derive it from <see cref="DeliveryId"/>.</summary>
+    public ReadOnlyMemory<byte> DeliveryTag { get; init; }
+
+    /// <summary>Gets the transaction identifier to attach as <c>transactional-state</c>, if any.</summary>
+    public ReadOnlyMemory<byte> TransactionId { get; init; }
+
+    /// <summary>Gets a value indicating whether this transfer resumes an unsettled delivery.</summary>
+    public bool IsResumed { get; init; }
+
+    /// <summary>Gets an optional non-transactional delivery state (such as <c>received</c>) for the first frame.</summary>
+    public DeliveryState? State { get; init; }
+
+    private bool HasCustomFields => !DeliveryTag.IsEmpty || !TransactionId.IsEmpty || IsResumed || State is not null;
+
+    /// <summary>Returns the number of message bytes that fit into one standard frame.</summary>
     public static int GetCapacity(int maxFrameSize) => maxFrameSize - Overhead;
+
+    /// <summary>Returns the number of message bytes that fit into one frame with extra transfer fields.</summary>
+    public static int GetCapacity(
+        int maxFrameSize,
+        int deliveryTagLength,
+        int transactionIdLength,
+        bool hasState) =>
+        Math.Max(
+            1,
+            maxFrameSize - Overhead - deliveryTagLength - transactionIdLength - (hasState ? ExtraStateOverhead : 0));
 
     /// <summary>Returns the number of frames for <paramref name="length"/> message bytes.</summary>
     public static long CountFrames(
@@ -46,6 +73,18 @@ internal readonly struct TransferFrame : IOutboundFrame
         int maxFrameSize)
     {
         var capacity = GetCapacity(maxFrameSize);
+        return Math.Max(1, (length + capacity - 1) / capacity);
+    }
+
+    /// <summary>Returns the number of frames for <paramref name="length"/> message bytes with custom transfer fields.</summary>
+    public static long CountFrames(
+        long length,
+        int maxFrameSize,
+        int deliveryTagLength,
+        int transactionIdLength,
+        bool hasState)
+    {
+        var capacity = GetCapacity(maxFrameSize, deliveryTagLength, transactionIdLength, hasState);
         return Math.Max(1, (length + capacity - 1) / capacity);
     }
 
@@ -65,7 +104,7 @@ internal readonly struct TransferFrame : IOutboundFrame
         destination[9] = FrameWriter.SmallULong;
         destination[10] = (byte)PerformativeCode.Transfer;
         destination[11] = FrameWriter.List8;
-        destination[13] = FieldCount;
+        destination[13] = StandardFieldCount;
 
         var position = 14;
         position += WriteUInt32(destination[position..], handle);
@@ -93,8 +132,15 @@ internal readonly struct TransferFrame : IOutboundFrame
 
     public void Write(PooledBufferWriter writer)
     {
-        var capacity = GetCapacity(MaxFrameSize);
-        if (Offset == 0
+        var capacity = HasCustomFields
+            ? GetCapacity(
+                MaxFrameSize,
+                DeliveryTag.Length,
+                TransactionId.Length,
+                State is not null || !TransactionId.IsEmpty)
+            : GetCapacity(MaxFrameSize);
+        if (!HasCustomFields
+            && Offset == 0
             && FrameCount == 1
             && Message.Length <= capacity)
         {
@@ -110,10 +156,14 @@ internal readonly struct TransferFrame : IOutboundFrame
         var offset = Offset;
         for (var i = 0; i < FrameCount; i++)
         {
-            var count = (int)Math.Min(capacity, Message.Length - offset);
+            var count = (int)Math.Min(capacity, Math.Max(0, Message.Length - offset));
             var frame = FrameWriter.Begin(writer, Channel);
-            WritePerformative(writer, isFirst: offset == 0, hasMore: offset + count < Message.Length);
-            WritePayload(writer, prefix, offset, count);
+            WritePerformative(writer, isFirst: i == 0 && Offset == 0, hasMore: offset + count < Message.Length);
+            if (count > 0)
+            {
+                WritePayload(writer, prefix, offset, count);
+            }
+
             FrameWriter.End(writer, frame);
             offset += count;
         }
@@ -144,27 +194,99 @@ internal readonly struct TransferFrame : IOutboundFrame
         bool isFirst,
         bool hasMore)
     {
+        var hasTxn = !TransactionId.IsEmpty;
+        var hasFirstState = isFirst && State is not null;
+        if (!HasCustomFields)
+        {
+            WriteStandardPerformative(writer, isFirst, hasMore);
+            return;
+        }
+
+        var list = FrameWriter.BeginPerformative(writer, PerformativeCode.Transfer);
+        AmqpWriter.WriteUInt32(writer, Handle);
+        WriteIdentityFields(writer, isFirst);
+        AmqpWriter.WriteBoolean(writer, IsSettled);
+        AmqpWriter.WriteBoolean(writer, hasMore);
+        if (!hasTxn
+            && !hasFirstState
+            && !IsResumed)
+        {
+            AmqpWriter.EndCompound(writer, list, StandardFieldCount);
+            return;
+        }
+
+        AmqpWriter.WriteNull(writer);
+        WriteStateField(writer, hasTxn, hasFirstState);
+        if (!IsResumed)
+        {
+            AmqpWriter.EndCompound(writer, list, StateFieldCount);
+            return;
+        }
+
+        AmqpWriter.WriteBoolean(writer, value: true);
+        AmqpWriter.EndCompound(writer, list, ResumeFieldCount);
+    }
+
+    private void WriteStandardPerformative(
+        PooledBufferWriter writer,
+        bool isFirst,
+        bool hasMore)
+    {
         AmqpWriter.WriteDescriptor(writer, PerformativeCode.Transfer);
         writer.WriteByte(FrameWriter.List8);
         var sizePosition = writer.Reserve(1);
-        writer.WriteByte(FieldCount);
+        writer.WriteByte(StandardFieldCount);
         AmqpWriter.WriteUInt32(writer, Handle);
-        if (isFirst)
-        {
-            AmqpWriter.WriteUInt32(writer, DeliveryId);
-            Span<byte> tag = stackalloc byte[sizeof(uint)];
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(tag, DeliveryId);
-            AmqpWriter.WriteBinary(writer, tag);
-            AmqpWriter.WriteUInt32(writer, value: 0);
-        }
-        else
-        {
-            FrameWriter.WriteNulls(writer, count: 3);
-        }
-
+        WriteIdentityFields(writer, isFirst);
         AmqpWriter.WriteBoolean(writer, IsSettled);
         AmqpWriter.WriteBoolean(writer, hasMore);
         writer.PatchByte(sizePosition, (byte)(writer.WrittenCount - sizePosition - 1));
+    }
+
+    private void WriteIdentityFields(
+        PooledBufferWriter writer,
+        bool isFirst)
+    {
+        if (!isFirst)
+        {
+            FrameWriter.WriteNulls(writer, count: 3);
+            return;
+        }
+
+        AmqpWriter.WriteUInt32(writer, DeliveryId);
+        if (!DeliveryTag.IsEmpty)
+        {
+            AmqpWriter.WriteBinary(writer, DeliveryTag.Span);
+        }
+        else
+        {
+            Span<byte> tag = stackalloc byte[sizeof(uint)];
+            BinaryPrimitives.WriteUInt32BigEndian(tag, DeliveryId);
+            AmqpWriter.WriteBinary(writer, tag);
+        }
+
+        AmqpWriter.WriteUInt32(writer, value: 0);
+    }
+
+    private void WriteStateField(
+        PooledBufferWriter writer,
+        bool hasTxn,
+        bool hasFirstState)
+    {
+        if (hasTxn)
+        {
+            var txn = FrameWriter.BeginPerformative(writer, PerformativeCode.TransactionalState);
+            AmqpWriter.WriteBinary(writer, TransactionId.Span);
+            AmqpWriter.EndCompound(writer, txn, itemCount: 1);
+        }
+        else if (hasFirstState)
+        {
+            State!.Write(writer);
+        }
+        else
+        {
+            AmqpWriter.WriteNull(writer);
+        }
     }
 
     private void WritePayload(
@@ -182,6 +304,9 @@ internal readonly struct TransferFrame : IOutboundFrame
             count -= part.Length;
         }
 
-        writer.WriteBytes(Message.Content.Span.Slice((int)(offset - prefix.Length), count));
+        if (count > 0)
+        {
+            writer.WriteBytes(Message.Content.Span.Slice((int)(offset - prefix.Length), count));
+        }
     }
 }

@@ -1,10 +1,12 @@
 using System;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Amqp.Engine;
 using AdaskoTheBeAsT.Hare.Amqp.Protocol;
 using AdaskoTheBeAsT.Hare.Core;
+using AdaskoTheBeAsT.Hare.Core.Diagnostics;
 using AdaskoTheBeAsT.Hare.Core.Messages;
 using AdaskoTheBeAsT.Hare.Core.Threading;
 
@@ -296,6 +298,11 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
         }
 
         delivery.Open(queued.Link, queued.Message.DeliveryId, message);
+        if (queued.Link.HasRecovery)
+        {
+            queued.Link.BindActiveDelivery(queued.Message.DeliveryId, delivery);
+        }
+
         RememberOffset(in message);
         _context.Metrics.Consumed();
         return true;
@@ -371,6 +378,7 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
                     continue;
                 }
 
+                var activity = HareTracing.HasListeners ? AmqpTracing.StartProcess(_options.Queue, delivery) : null;
                 try
                 {
                     await InvokeForBatchAsync(delivery, batch, i, ref taken, ref pending, ref batchLimit)
@@ -380,7 +388,11 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
                 catch (Exception exception)
                 {
                     pending.Flush();
-                    OnHandlerFailed(delivery, exception);
+                    OnHandlerFailed(delivery, exception, activity);
+                }
+                finally
+                {
+                    activity?.Dispose();
                 }
 
                 delivery.CloseContent();
@@ -404,7 +416,15 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
         if (!isManual
             && delivery.TryClaimSettlement())
         {
-            pending.Accumulate(queued.Link, queued.Message.DeliveryId, maxSettleBatch);
+            if (queued.Link.HasRecovery)
+            {
+                pending.Flush();
+                queued.Link.Settle(queued.Message.DeliveryId, SettleAction.Accept, annotations: null, delivery);
+            }
+            else
+            {
+                pending.Accumulate(queued.Link, queued.Message.DeliveryId, maxSettleBatch);
+            }
         }
     }
 
@@ -437,6 +457,7 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
                 continue;
             }
 
+            var activity = HareTracing.HasListeners ? AmqpTracing.StartProcess(_options.Queue, delivery) : null;
             try
             {
                 await _handler(delivery, _handlerStop.Token).ConfigureAwait(false);
@@ -452,7 +473,11 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
             }
             catch (Exception exception)
             {
-                OnHandlerFailed(delivery, exception);
+                OnHandlerFailed(delivery, exception, activity);
+            }
+            finally
+            {
+                activity?.Dispose();
             }
 
             delivery.CloseContent();
@@ -462,7 +487,8 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
 
     private void OnHandlerFailed(
         AmqpDelivery delivery,
-        Exception exception)
+        Exception exception,
+        Activity? activity)
     {
         if (exception is OperationCanceledException
             && _handlerStop.IsCancellationRequested)
@@ -471,6 +497,7 @@ internal sealed class ConsumerDispatcher : IAsyncDisposable
             return;
         }
 
+        HareTracing.RecordError(activity, exception);
         _context.Metrics.HandlerFailed();
         AmqpLog.HandlerFailed(_context.Logger, _options.Queue, exception);
         delivery.TrySettle(

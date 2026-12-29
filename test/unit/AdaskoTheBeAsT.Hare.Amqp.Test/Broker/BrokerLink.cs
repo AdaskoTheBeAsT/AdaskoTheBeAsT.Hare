@@ -9,9 +9,15 @@ internal sealed class BrokerLink
 
     public required uint Handle { get; init; }
 
+    public required string Name { get; init; }
+
     public required bool IsClientSender { get; init; }
 
     public required string? Address { get; init; }
+
+    public bool IsCoordinator { get; init; }
+
+    public bool IsDynamicSource { get; init; }
 
     public required AmqpMap? Filter { get; init; }
 

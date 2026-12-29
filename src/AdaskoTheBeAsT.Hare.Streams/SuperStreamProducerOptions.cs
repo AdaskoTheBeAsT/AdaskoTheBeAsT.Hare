@@ -26,10 +26,17 @@ public sealed record SuperStreamProducerOptions
     /// <inheritdoc cref="StreamProducerOptions.RepublishUnconfirmed"/>
     public bool? RepublishUnconfirmed { get; init; }
 
+    /// <summary>
+    /// Gets how often the broker is queried for newly added partitions. Zero disables periodic checks; partitions can
+    /// still be refreshed on demand with <see cref="SuperStreamProducer.RefreshPartitionsAsync"/>.
+    /// </summary>
+    public TimeSpan PartitionRefreshInterval { get; init; } = TimeSpan.FromSeconds(60);
+
     /// <summary>Throws an <see cref="ArgumentException"/> when a setting cannot work.</summary>
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Router);
+        ArgumentOutOfRangeException.ThrowIfLessThan(PartitionRefreshInterval, TimeSpan.Zero);
         ToPartitionOptions(SuperStream).Validate();
     }
 

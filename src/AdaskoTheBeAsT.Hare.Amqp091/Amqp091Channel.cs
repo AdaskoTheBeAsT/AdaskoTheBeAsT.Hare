@@ -7,6 +7,7 @@ using AdaskoTheBeAsT.Hare.Amqp091.Diagnostics;
 using AdaskoTheBeAsT.Hare.Amqp091.Protocol;
 using AdaskoTheBeAsT.Hare.Amqp091.Requests;
 using AdaskoTheBeAsT.Hare.Core;
+using AdaskoTheBeAsT.Hare.Core.Diagnostics;
 using AdaskoTheBeAsT.Hare.Core.Messages;
 
 namespace AdaskoTheBeAsT.Hare.Amqp091;
@@ -56,15 +57,18 @@ public sealed class Amqp091Channel
     {
         ArgumentNullException.ThrowIfNull(exchange);
         ArgumentNullException.ThrowIfNull(routingKey);
-        return _session.Publishes.PublishAsync(
-            new Amqp091OutgoingMessage(exchange, routingKey, body, properties, mandatory),
-            cancellationToken);
+        var message = new Amqp091OutgoingMessage(exchange, routingKey, body, properties, mandatory);
+        return HareTracing.HasListeners
+            ? PublishTracedAsync(message, cancellationToken)
+            : _session.Publishes.PublishAsync(message, cancellationToken);
     }
 
     public ValueTask PublishAsync(
         ReadOnlyMemory<Amqp091OutgoingMessage> messages,
         CancellationToken cancellationToken = default) =>
-        _session.Publishes.PublishAsync(messages, cancellationToken);
+        HareTracing.HasListeners
+            ? PublishBatchTracedAsync(messages, cancellationToken)
+            : _session.Publishes.PublishAsync(messages, cancellationToken);
 
     /// <summary>Limits the messages that the broker sends before earlier ones are settled.</summary>
     /// <param name="prefetchCount">The limit, or zero for none.</param>
@@ -362,6 +366,40 @@ public sealed class Amqp091Channel
         {
             _disposal ??= Task.Run(CloseAsync, CancellationToken.None);
             return new ValueTask(_disposal);
+        }
+    }
+
+    private async ValueTask PublishTracedAsync(
+        Amqp091OutgoingMessage message,
+        CancellationToken cancellationToken)
+    {
+        using var activity = Amqp091Tracing.StartPublish(in message);
+        var traced = Amqp091Tracing.WithTraceContext(activity, in message);
+        try
+        {
+            await _session.Publishes.PublishAsync(traced, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishBatchTracedAsync(
+        ReadOnlyMemory<Amqp091OutgoingMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        using var activity = Amqp091Tracing.StartPublishBatch(messages.Span);
+        var traced = Amqp091Tracing.WithTraceContext(activity, messages);
+        try
+        {
+            await _session.Publishes.PublishAsync(traced, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
         }
     }
 

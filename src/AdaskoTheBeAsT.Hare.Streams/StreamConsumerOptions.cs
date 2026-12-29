@@ -52,10 +52,18 @@ public sealed record StreamConsumerOptions
 
     public StreamHandlerErrorAction OnHandlerError { get; init; }
 
+    /// <summary>
+    /// Gets how often a <see cref="SuperStreamConsumer"/> queries the broker for newly added partitions. Zero disables
+    /// periodic checks; partitions can still be refreshed on demand with
+    /// <see cref="SuperStreamConsumer.RefreshPartitionsAsync"/>. Ignored for a single-stream consumer.
+    /// </summary>
+    public TimeSpan PartitionRefreshInterval { get; init; } = TimeSpan.FromSeconds(60);
+
     /// <summary>Throws an <see cref="ArgumentException"/> when a setting cannot work.</summary>
     public void Validate()
     {
         StreamNames.ValidateReference(Name, nameof(Name));
+        ArgumentOutOfRangeException.ThrowIfLessThan(PartitionRefreshInterval, TimeSpan.Zero);
         if (Name is null
             && Tracking != StreamOffsetTracking.None)
         {

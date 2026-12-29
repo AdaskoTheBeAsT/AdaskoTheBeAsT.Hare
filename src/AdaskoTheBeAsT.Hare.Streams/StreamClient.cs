@@ -160,7 +160,7 @@ public sealed class StreamClient : IAsyncDisposable
         options.Validate();
         var partitions = await Topology.GetPartitionsAsync(options.Stream, cancellationToken).ConfigureAwait(false);
         return await StartAsync(
-                new SuperStreamConsumer(options, partitions, handler, _context),
+                new SuperStreamConsumer(options, partitions, Topology, handler, _context),
                 cancellationToken)
             .ConfigureAwait(false);
     }

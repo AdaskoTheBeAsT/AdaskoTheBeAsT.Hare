@@ -287,7 +287,7 @@ public sealed class PublishTest
 
         StreamOutgoingMessage[] good = [new(ReadOnlyMemory<byte>.Empty)];
         await FluentActions
-            .Awaiting(async () => await producer.PublishCompressedBatchAsync(good, StreamCompression.Lz4))
+            .Awaiting(async () => await producer.PublishCompressedBatchAsync(good, (StreamCompression)5))
             .Should()
             .ThrowAsync<NotSupportedException>();
         broker.Received.Should().BeEmpty();

@@ -11,7 +11,9 @@ internal readonly record struct DispositionPerformative(
     uint Last,
     bool IsSettled,
     AmqpOutcome? Outcome,
-    AmqpErrorInfo? Error)
+    AmqpErrorInfo? Error,
+    byte[]? DeclaredTransactionId = null,
+    byte[]? TransactionId = null)
 {
     public static DispositionPerformative Read(ref FieldReader fields)
     {
@@ -26,16 +28,65 @@ internal readonly record struct DispositionPerformative(
         var isSettled = fields.ReadBoolean() ?? false;
         AmqpOutcome? outcome = null;
         AmqpErrorInfo? error = null;
+        byte[]? declaredTxnId = null;
+        byte[]? txnId = null;
         if (fields.TryReadDescribed(out var descriptor, out var state))
         {
-            outcome = ToOutcome(descriptor);
-            if (outcome == AmqpOutcome.Rejected)
-            {
-                error = AmqpErrorInfo.Read(ref state);
-            }
+            ReadState(descriptor, ref state, out outcome, out error, out declaredTxnId, out txnId);
         }
 
-        return new DispositionPerformative(isFromReceiver, first, last, isSettled, outcome, error);
+        return new DispositionPerformative(
+            isFromReceiver,
+            first,
+            last,
+            isSettled,
+            outcome,
+            error,
+            declaredTxnId,
+            txnId);
+    }
+
+    private static void ReadState(
+        ulong descriptor,
+        ref FieldReader state,
+        out AmqpOutcome? outcome,
+        out AmqpErrorInfo? error,
+        out byte[]? declaredTxnId,
+        out byte[]? txnId)
+    {
+        outcome = null;
+        error = null;
+        declaredTxnId = null;
+        txnId = null;
+
+        if (descriptor == PerformativeCode.Declared)
+        {
+            declaredTxnId = state.ReadBinary()
+                            ?? throw new HareProtocolException("The broker left out the mandatory field 'txn-id'.");
+            return;
+        }
+
+        if (descriptor == PerformativeCode.TransactionalState)
+        {
+            txnId = state.ReadBinary()
+                    ?? throw new HareProtocolException("The broker left out the mandatory field 'txn-id'.");
+            if (state.TryReadDescribed(out var innerDescriptor, out var innerState))
+            {
+                outcome = ToOutcome(innerDescriptor);
+                if (outcome == AmqpOutcome.Rejected)
+                {
+                    error = AmqpErrorInfo.Read(ref innerState);
+                }
+            }
+
+            return;
+        }
+
+        outcome = ToOutcome(descriptor);
+        if (outcome == AmqpOutcome.Rejected)
+        {
+            error = AmqpErrorInfo.Read(ref state);
+        }
     }
 
     private static AmqpOutcome? ToOutcome(ulong descriptor) =>

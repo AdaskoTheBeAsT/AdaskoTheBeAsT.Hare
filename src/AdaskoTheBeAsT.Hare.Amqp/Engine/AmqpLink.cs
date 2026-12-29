@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Amqp.Protocol;
@@ -74,6 +75,7 @@ internal abstract class AmqpLink
 
     public virtual void OnTransfer(
         TransferPerformative transfer,
+        ReadOnlySpan<byte> deliveryTag,
         ReceivedFrame frame,
         int payloadStart) =>
         throw new HareProtocolException("The broker sent a message on a link that only sends.");

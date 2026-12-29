@@ -88,6 +88,43 @@ public sealed class AmqpClient : IAsyncDisposable
         return _source.StartAsync(consumer, consumer.StartAsync, cancellationToken);
     }
 
+    /// <summary>
+    /// Creates an RPC requester using RabbitMQ direct reply-to (or an explicit reply queue). Disposing the client
+    /// closes it.
+    /// </summary>
+    public Task<AmqpRequester> CreateRequesterAsync(
+        AmqpRequesterOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        var requester = new AmqpRequester(_source, options);
+        return _source.StartAsync(requester, requester.StartAsync, cancellationToken);
+    }
+
+    /// <summary>
+    /// Starts an RPC responder that consumes requests from a queue and replies to each request's <c>reply-to</c>
+    /// address. Disposing the client closes it.
+    /// </summary>
+    public Task<AmqpResponder> CreateResponderAsync(
+        AmqpResponderOptions options,
+        AmqpRequestHandler handler,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(handler);
+        options.Validate();
+        var responder = new AmqpResponder(_source, options, handler);
+        return _source.StartAsync(responder, responder.StartAsync, cancellationToken);
+    }
+
+    /// <summary>Declares a new AMQP 1.0 local transaction on the current connection.</summary>
+    public async Task<AmqpTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = await _source.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Closes all consumers and publishers, then the connection, and waits until everything is released.</summary>
     public ValueTask DisposeAsync() => _source.DisposeAsync();
 }

@@ -2,8 +2,10 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using AdaskoTheBeAsT.Hare.Amqp091.Diagnostics;
 using AdaskoTheBeAsT.Hare.Amqp091.Resilience;
 using AdaskoTheBeAsT.Hare.Core;
+using AdaskoTheBeAsT.Hare.Core.Diagnostics;
 
 namespace AdaskoTheBeAsT.Hare.Amqp091;
 
@@ -44,31 +46,20 @@ public sealed class Amqp091Publisher
         ArgumentNullException.ThrowIfNull(exchange);
         ArgumentNullException.ThrowIfNull(routingKey);
         var message = new Amqp091OutgoingMessage(exchange, routingKey, body, properties, mandatory);
-        return !_republish && TrySend(message, cancellationToken, out var completion)
-            ? completion
-            : PublishSlowAsync(message, cancellationToken);
+        if (HareTracing.HasListeners)
+        {
+            return PublishTracedAsync(message, cancellationToken);
+        }
+
+        return PublishUntracedAsync(in message, cancellationToken);
     }
 
-    [RuntimeAsyncMethodGeneration(false)]
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-    public async ValueTask PublishAsync(
+    public ValueTask PublishAsync(
         ReadOnlyMemory<Amqp091OutgoingMessage> messages,
-        CancellationToken cancellationToken = default)
-    {
-        while (true)
-        {
-            var channel = await _channels.GetAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                await channel.PublishAsync(messages, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            catch (Exception exception) when (CanSendAgain(exception))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-        }
-    }
+        CancellationToken cancellationToken = default) =>
+        HareTracing.HasListeners
+            ? PublishBatchTracedAsync(messages, cancellationToken)
+            : PublishBatchUntracedAsync(messages, cancellationToken);
 
     /// <summary>Waits for the open confirms for a limited time and closes the channel.</summary>
     public async ValueTask DisposeAsync()
@@ -125,6 +116,68 @@ public sealed class Amqp091Publisher
     /// A <see cref="ConnectionClosedException"/> means that nothing was sent. With an unknown outcome the option
     /// decides.
     /// </summary>
+    private ValueTask PublishUntracedAsync(
+        in Amqp091OutgoingMessage message,
+        CancellationToken cancellationToken) =>
+        !_republish && TrySend(message, cancellationToken, out var completion)
+            ? completion
+            : PublishSlowAsync(message, cancellationToken);
+
+    [RuntimeAsyncMethodGeneration(false)]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask PublishBatchUntracedAsync(
+        ReadOnlyMemory<Amqp091OutgoingMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var channel = await _channels.GetAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await channel.Publishes.PublishAsync(messages, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception exception) when (CanSendAgain(exception))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    private async ValueTask PublishTracedAsync(
+        Amqp091OutgoingMessage message,
+        CancellationToken cancellationToken)
+    {
+        using var activity = Amqp091Tracing.StartPublish(in message);
+        var traced = Amqp091Tracing.WithTraceContext(activity, in message);
+        try
+        {
+            await PublishUntracedAsync(in traced, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishBatchTracedAsync(
+        ReadOnlyMemory<Amqp091OutgoingMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        using var activity = Amqp091Tracing.StartPublishBatch(messages.Span);
+        var traced = Amqp091Tracing.WithTraceContext(activity, messages);
+        try
+        {
+            await PublishBatchUntracedAsync(traced, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
     private bool CanSendAgain(Exception exception) =>
         exception is ConnectionClosedException
         || (exception is PublishOutcomeUnknownException && _republish && !_channels.IsDisposed);

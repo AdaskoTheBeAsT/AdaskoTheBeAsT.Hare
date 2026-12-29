@@ -165,13 +165,20 @@ public sealed class AmqpCodecTest
     {
         AmqpValue[][] arrays =
         [
+            [AmqpValue.Null, AmqpValue.Null],
             [true, false],
             [(byte)1, (byte)255],
+            [(sbyte)-128, (sbyte)127],
             [(ushort)1, ushort.MaxValue],
+            [(short)-32768, (short)32767],
             [1U, uint.MaxValue],
             [-1, int.MaxValue],
             [1UL, ulong.MaxValue],
             [-1L, long.MinValue],
+            [1.5f, -2.25f],
+            [1.5d, -2.25d],
+            [1.5m, -12345678901234567890123456.78m, decimal.MaxValue],
+            ['a', '€'],
             [AmqpValue.FromUnixMilliseconds(1), AmqpValue.FromUnixMilliseconds(-1)],
             [SampleGuid, Guid.Empty],
             [
@@ -183,6 +190,22 @@ public sealed class AmqpCodecTest
             ],
             ["a", new string('€', 200)],
             [AmqpValue.FromSymbol("a"), AmqpValue.FromSymbol("b")],
+            [AmqpValue.FromList(), AmqpValue.FromList()],
+            [
+                AmqpValue.FromList(1, "two"), AmqpValue.FromList(),
+                AmqpValue.FromList(true, AmqpValue.FromList("nested")),
+            ],
+            [
+                new AmqpMap
+                {
+                    ["a"] = 1,
+                },
+                new AmqpMap
+                {
+                    ["b"] = "two",
+                },
+            ],
+            [AmqpValue.FromArray(1, 2), AmqpValue.FromArray("x", "y")],
             [],
         ];
 
@@ -191,6 +214,119 @@ public sealed class AmqpCodecTest
             var value = AmqpValue.FromArray(array);
             Codec.Decode(Codec.Encode(value)).Should().Be(value);
         }
+    }
+
+    [Fact]
+    public void DecimalsUseShortestIeee754BidEncodingAndRoundTrip()
+    {
+        // decimal32 (0x74): 1.5 -> sign=0, exp=-1 (biased 100 = 0x64), sig=15 -> 0x3200000f
+        var d32Small = Codec.Encode((AmqpValue)1.5m);
+        Convert.ToHexStringLower(d32Small).Should().Be("743200000f");
+        Codec.Decode(d32Small).AsDecimal().Should().Be(1.5m);
+
+        // decimal32 large combination prefix (0x74): 9999999 -> sign=0, exp=0 (biased 101 = 0x65), sig=9999999 -> 0x6cb8967f
+        var d32Large = Codec.Encode((AmqpValue)9_999_999m);
+        Convert.ToHexStringLower(d32Large).Should().Be("746cb8967f");
+        Codec.Decode(d32Large).AsDecimal().Should().Be(9_999_999m);
+
+        // decimal64 (0x84): 10_000_000 exceeds 7 digits, fits in 16 digits
+        var d64Small = Codec.Encode((AmqpValue)10_000_000m);
+        d64Small[0].Should().Be(0x84);
+        d64Small.Should().HaveCount(9);
+        Codec.Decode(d64Small).AsDecimal().Should().Be(10_000_000m);
+
+        // decimal64 large combination prefix (0x84): 9_999_999_999_999_999 exceeds 2^53 - 1
+        var d64Large = Codec.Encode((AmqpValue)9_999_999_999_999_999m);
+        d64Large[0].Should().Be(0x84);
+        d64Large.Should().HaveCount(9);
+        Codec.Decode(d64Large).AsDecimal().Should().Be(9_999_999_999_999_999m);
+
+        // decimal128 (0x94): exceeds 16 digits
+        decimal[] values =
+        [
+            0m,
+            0.00m,
+            -0.00m,
+            1.50m,
+            -1.5m,
+            -9_999_999m,
+            -9_999_999_999_999_999m,
+            10_000_000_000_000_000m,
+            12345678901234567890123456.78m,
+            0.0000000000000000000000000001m,
+            decimal.MaxValue,
+            decimal.MinValue,
+        ];
+
+        foreach (var value in values)
+        {
+            var encoded = Codec.Encode((AmqpValue)value);
+            var decoded = Codec.Decode(encoded).AsDecimal();
+            decoded.Should().Be(value);
+            decimal.GetBits(decoded).Should().Equal(decimal.GetBits(value));
+
+            var reader = new AmqpReader(encoded);
+            reader.ReadDecimal().Should().Be(value);
+            reader.IsAtEnd.Should().BeTrue();
+        }
+    }
+
+    [Theory]
+    [InlineData("743400000c", "12000")] // decimal32: 12 * 10^3 (biased exp = 104 = 0x68, 0x68 << 23 = 0x34000000)
+    [InlineData("746cbfffff", "0")] // decimal32 non-canonical significand (> 9999999) decodes as 0
+    [InlineData(
+        "8431e000000000002a",
+        "420")] // decimal64: 42 * 10^1 (biased exp = 399 = 0x18f, 0x18f << 53 = 0x31e0...)
+    [InlineData(
+        "9430440000000000000000000000000007",
+        "700")] // decimal128: 7 * 10^2 (biased exp = 6178 = 0x1822, << 49 = 0x3044...)
+    [InlineData("9460000000000000000000000000000000", "0")] // decimal128 non-canonical large prefix decodes as 0
+    public void WireDecimalFormsAreDecoded(
+        string hex,
+        string expectedText)
+    {
+        var expected = decimal.Parse(expectedText, System.Globalization.CultureInfo.InvariantCulture);
+        Codec.Decode(Convert.FromHexString(hex)).AsDecimal().Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("7478000000")] // decimal32 +Infinity
+    [InlineData("74f8000000")] // decimal32 -Infinity
+    [InlineData("747c000000")] // decimal32 qNaN
+    [InlineData("847800000000000000")] // decimal64 +Infinity
+    [InlineData("847c00000000000000")] // decimal64 qNaN
+    [InlineData("9478000000000000000000000000000000")] // decimal128 +Infinity
+    [InlineData("947c000000000000000000000000000000")] // decimal128 qNaN
+    [InlineData("745f800001")] // decimal32: 1 * 10^90 overflows System.Decimal
+    public void UnrepresentableDecimalsAreRejected(string hex) =>
+        FluentActions.Invoking(() => Codec.Decode(Convert.FromHexString(hex)))
+            .Should()
+            .Throw<HareProtocolException>();
+
+    [Fact]
+    public void ShortArraysOfListsAreAccepted()
+    {
+        // array8 (0xe0), size=11, count=2, element-constructor=list8 (0xc0):
+        //   list 1: size=3, count=2, true (0x41), uint0 (0x43)
+        //   list 2: size=4, count=1, str8 "a" (0xa1 0x01 0x61)
+        var shortLists = Convert.FromHexString("e00b02c0030241430401a10161");
+        var decoded = Codec.Decode(shortLists);
+        decoded.Kind.Should().Be(AmqpValueKind.Array);
+        decoded.AsList()
+            .Should()
+            .Equal(
+                AmqpValue.FromList(true, 0U),
+                AmqpValue.FromList("a"));
+
+        // array8 (0xe0), size=2, count=3, element-constructor=list0 (0x45)
+        var emptyLists = Convert.FromHexString("e0020345");
+        var decodedEmpty = Codec.Decode(emptyLists);
+        decodedEmpty.AsList()
+            .Should()
+            .Equal(
+                AmqpValue.FromList(),
+                AmqpValue.FromList(),
+                AmqpValue.FromList());
     }
 
     [Fact]
@@ -238,7 +374,8 @@ public sealed class AmqpCodecTest
     [Fact]
     public void ValuesThatAmqpCannotCarryAreRefused()
     {
-        FluentActions.Invoking(() => Codec.Encode((AmqpValue)1.5m)).Should().Throw<ArgumentException>();
+        var described = AmqpValue.FromDescribed(new AmqpDescribed(AmqpValue.FromSymbol("x:y"), 1));
+        FluentActions.Invoking(() => Codec.Encode(AmqpValue.FromArray(described))).Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => AmqpValue.FromArray(1, "a")).Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => AmqpValue.FromSymbol("ż")).Should().Throw<ArgumentException>();
     }

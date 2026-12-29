@@ -44,7 +44,6 @@ An honest summary of where Hare helps and where the official RabbitMQ .NET clien
 - **Not battle-tested in production yet:** Hare is a new independent library. The official RabbitMQ clients have years of production usage, Broadcom support, and a large community knowledge base.
 - **Modern .NET only (`net10.0` and `net11.0`):** No support for `.NET Framework`, `.NET Standard`, `.NET 8` or `.NET 9`.
 - **Stricter buffer-lifetime discipline:** Delivery objects and `delivery.Body` reuse pooled buffers and are valid only inside the consumer handler. Retaining a `ReadOnlyMemory<byte>` slice past the handler without copying will corrupt data.
-- **Feature gaps:** Several capabilities from the official clients are not implemented yet (see [Not included yet](#not-included-yet) below: OAuth 2 token client, distributed tracing spans, AMQP 1.0 transactions/link recovery/direct reply-to, built-in Snappy/LZ4 stream codecs, dynamic super-stream partition discovery, AMQP decimals and arrays of lists).
 - **Higher retained pool memory between uses (AMQP clients):** Pooled buffers avoid per-message GC churn, but leave more memory in .NET's shared `ArrayPool` after closing. Over 150–480 lifecycle cycles, retained managed memory plateaued (no leak) at roughly **17 MB** for Hare AMQP 0-9-1 (vs ~2.6 MB for Official AMQP 0-9-1) and **6.2 MB** for Hare AMQP 1.0, while Hare Streams kept less (**~10.4 MB** vs ~19 MB for Official Streams). See the [verification notes](test/performance/results/2026-12-24/verification.md#memory-after-closing).
 - **Workloads where Hare is at parity or slower:**
   - **Streams `Batch` 100B (0.84× throughput / 1.19× wall-clock time in latest Linux quick run; 0.95× in the full run):** Hare's `Batch` benchmark uses 8 concurrent callers sending 256-message batches across a 1,000-message window and awaiting each batch confirmation asynchronously, which pays ThreadPool wake latency on window refills. The official Streams client uses a single-thread send loop with a synchronous confirmation callback. Hare still uses **2.8× less client CPU** (0.55 vs 1.55 µs/msg) and **73× fewer allocations** (4.8 vs 349.8 B/msg).
@@ -118,6 +117,8 @@ await using var consumer = await client.ConsumeAsync(
     });
 ```
 
+AMQP 1.0 also supports local transactions (`BeginTransactionAsync`), durable link recovery across reconnects (`LinkRecovery = true` and `LinkName` on publisher/consumer options), direct reply-to RPC (`CreateRequesterAsync` and `CreateResponderAsync`), IEEE 754 decimal values (`decimal32`, `decimal64`, `decimal128` via `AmqpValue`), and AMQP arrays of lists.
+
 ## Streams
 
 ```csharp
@@ -144,7 +145,9 @@ await using var consumer = await client.ConsumeAsync(
     });
 ```
 
-A producer with a `Name` is deduplicated by the broker, so it republishes unconfirmed messages after a reconnect. For super streams use `CreateSuperStreamProducerAsync` and `ConsumeSuperStreamAsync`.
+A producer with a `Name` is deduplicated by the broker, so it republishes unconfirmed messages after a reconnect. For super streams use `CreateSuperStreamProducerAsync` and `ConsumeSuperStreamAsync`; both automatically discover partitions added to an existing super stream (`PartitionRefreshInterval` and `RefreshPartitionsAsync`).
+
+Sub-entry compressed batches support GZip, Snappy and LZ4 out of the box (plus Zstandard on `net11.0`), and custom codecs can be registered through `StreamClientOptions.CompressionCodecs`. `Lz4CompressionCodec` also supports LZ4 HC levels (`Lz4CompressionLevel.Level3` to `Level12`) and configurable frame block sizes (`Lz4BlockSize.Size64KiB` to `Size4MiB`) while staying interoperable with standard LZ4 decoders.
 
 If the broker advertises an address that the client cannot reach (containers, load balancers), set `AddressResolver`.
 
@@ -192,9 +195,13 @@ builder.Services.AddKeyedHareAmqp("reports", static _ => new AmqpClientOptions()
 
 The clients are singletons. They connect on first use. The host checks the options at startup. The clients can only be disposed asynchronously, so a service provider that you build without a host needs `await using`.
 
-## Metrics
+## Authentication
 
-The meter is `AdaskoTheBeAsT.Hare`. The tag `hare.protocol` names the client.
+Pass `StaticCredentialsProvider`, `OAuth2CredentialsProvider` (caches and refreshes OAuth 2.0 access tokens via HTTP), or your own `ICredentialsProvider` to any client's `Credentials` option.
+
+## Metrics and tracing
+
+Both the meter and the `ActivitySource` are named `AdaskoTheBeAsT.Hare`. The tag `hare.protocol` names the client.
 
 | Instrument | Meaning |
 |---|---|
@@ -202,14 +209,7 @@ The meter is `AdaskoTheBeAsT.Hare`. The tag `hare.protocol` names the client.
 | `hare.messages.published`, `hare.messages.confirmed`, `hare.messages.rejected` | Publishing |
 | `hare.messages.consumed`, `hare.handler.errors` | Consuming |
 
-## Not included yet
-
-- An OAuth 2 token client. `ICredentialsProvider` accepts tokens that you get yourself.
-- Distributed tracing spans.
-- AMQP 1.0 transactions, link recovery and direct reply-to.
-- Snappy and LZ4 for streams. `ICompressionCodec` is public, so you can add them.
-- Discovery of partitions that are added to an existing super stream.
-- AMQP decimal values, and AMQP arrays whose elements are lists.
+When an OpenTelemetry or `ActivityListener` subscriber listens to `AdaskoTheBeAsT.Hare`, all three clients emit messaging `publish` and `process` spans and propagate W3C `traceparent`/`tracestate` headers (with zero overhead when no listener is registered).
 
 ## Building and testing
 

@@ -303,7 +303,8 @@ internal sealed class ConnectionEngine
         switch (code)
         {
             case PerformativeCode.Transfer:
-                session.OnTransfer(TransferPerformative.Read(ref fields), frame, payloadStart);
+                var transfer = TransferPerformative.Read(ref fields, out var deliveryTag);
+                session.OnTransfer(transfer, deliveryTag, frame, payloadStart);
                 break;
             case PerformativeCode.Disposition:
                 session.OnDisposition(DispositionPerformative.Read(ref fields));

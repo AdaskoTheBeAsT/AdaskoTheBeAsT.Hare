@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using AdaskoTheBeAsT.Hare.Core.Buffers;
 using AdaskoTheBeAsT.Hare.Core.Connections;
@@ -44,7 +45,8 @@ internal readonly struct AttachFrame : IOutboundFrame
         AmqpWriter.WriteUInt8(writer, ReceiverSettlesFirst);
         WriteSource(writer);
         WriteTarget(writer);
-        FrameWriter.WriteNulls(writer, count: 2);
+        WriteUnsettled(writer, _definition.Unsettled);
+        WriteOptionalTrue(writer, _definition.IncompleteUnsettled);
         FrameWriter.WriteOptionalUInt32(writer, _definition.IsReceiver ? null : _initialDeliveryCount);
         FrameWriter.WriteNulls(writer, count: 3);
         FrameWriter.WriteOptionalSymbolMap(writer, _definition.Properties);
@@ -52,19 +54,98 @@ internal readonly struct AttachFrame : IOutboundFrame
         FrameWriter.EndLimited(writer, frame, _maxFrameSize);
     }
 
+    private static void WriteOptionalTrue(
+        PooledBufferWriter writer,
+        bool value)
+    {
+        if (value)
+        {
+            AmqpWriter.WriteBoolean(writer, value: true);
+        }
+        else
+        {
+            AmqpWriter.WriteNull(writer);
+        }
+    }
+
+    private static void WriteUnsettled(
+        PooledBufferWriter writer,
+        IReadOnlyDictionary<DeliveryTag, DeliveryState?>? unsettled)
+    {
+        if (unsettled is null or { Count: 0 })
+        {
+            AmqpWriter.WriteNull(writer);
+            return;
+        }
+
+        var map = AmqpWriter.BeginMap(writer);
+        foreach (var (tag, state) in unsettled)
+        {
+            AmqpWriter.WriteBinary(writer, tag.Span);
+            if (state is null)
+            {
+                AmqpWriter.WriteNull(writer);
+            }
+            else
+            {
+                state.Write(writer);
+            }
+        }
+
+        AmqpWriter.EndCompound(writer, map, unsettled.Count * 2);
+    }
+
     private void WriteSource(PooledBufferWriter writer)
     {
         var list = FrameWriter.BeginPerformative(writer, PerformativeCode.Source);
         AmqpWriter.WriteString(writer, _definition.SourceAddress);
-        FrameWriter.WriteNulls(writer, count: 6);
+        FrameWriter.WriteOptionalUInt32(writer, _definition.SourceDurability);
+        FrameWriter.WriteOptionalSymbol(writer, _definition.SourceExpiryPolicy);
+        FrameWriter.WriteOptionalUInt32(writer, _definition.SourceTimeout);
+        WriteOptionalTrue(writer, _definition.SourceDynamic);
+        FrameWriter.WriteNulls(writer, count: 2);
         FrameWriter.WriteOptionalSymbolMap(writer, _definition.Filter);
-        AmqpWriter.EndCompound(writer, list, itemCount: 8);
+        if (_definition.SourceOutcomes is null
+            && _definition.SourceCapabilities is null)
+        {
+            AmqpWriter.EndCompound(writer, list, itemCount: 8);
+            return;
+        }
+
+        AmqpWriter.WriteNull(writer);
+        FrameWriter.WriteOptionalSymbols(writer, _definition.SourceOutcomes);
+        FrameWriter.WriteOptionalSymbols(writer, _definition.SourceCapabilities);
+        AmqpWriter.EndCompound(writer, list, itemCount: 11);
     }
 
     private void WriteTarget(PooledBufferWriter writer)
     {
+        if (_definition.TargetIsCoordinator)
+        {
+            var coordinator = FrameWriter.BeginPerformative(writer, PerformativeCode.Coordinator);
+            FrameWriter.WriteOptionalSymbols(writer, _definition.TargetCapabilities);
+            AmqpWriter.EndCompound(writer, coordinator, itemCount: 1);
+            return;
+        }
+
         var list = FrameWriter.BeginPerformative(writer, PerformativeCode.Target);
         AmqpWriter.WriteString(writer, _definition.TargetAddress);
-        AmqpWriter.EndCompound(writer, list, itemCount: 1);
+        if (_definition.TargetDurability is null
+            && _definition.TargetExpiryPolicy is null
+            && _definition.TargetTimeout is null
+            && !_definition.TargetDynamic
+            && _definition.TargetCapabilities is null)
+        {
+            AmqpWriter.EndCompound(writer, list, itemCount: 1);
+            return;
+        }
+
+        FrameWriter.WriteOptionalUInt32(writer, _definition.TargetDurability);
+        FrameWriter.WriteOptionalSymbol(writer, _definition.TargetExpiryPolicy);
+        FrameWriter.WriteOptionalUInt32(writer, _definition.TargetTimeout);
+        WriteOptionalTrue(writer, _definition.TargetDynamic);
+        AmqpWriter.WriteNull(writer);
+        FrameWriter.WriteOptionalSymbols(writer, _definition.TargetCapabilities);
+        AmqpWriter.EndCompound(writer, list, itemCount: 7);
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using AdaskoTheBeAsT.Hare.Core.Buffers;
 
@@ -111,6 +112,11 @@ public static class AmqpWriter
         writer.WriteByte(AmqpFormatCode.Timestamp);
         writer.WriteInt64(unixMilliseconds);
     }
+
+    public static void WriteDecimal(
+        PooledBufferWriter writer,
+        decimal value) =>
+        AmqpDecimalCodec.WriteShortest(writer, value);
 
     public static void WriteGuid(
         PooledBufferWriter writer,
@@ -270,6 +276,9 @@ public static class AmqpWriter
                 writer.WriteByte(AmqpFormatCode.Double);
                 writer.WriteInt64(BitConverter.DoubleToInt64Bits(value.AsDouble()));
                 break;
+            case AmqpValueKind.Decimal:
+                WriteDecimal(writer, value.AsDecimal());
+                break;
             case AmqpValueKind.Char:
                 writer.WriteByte(AmqpFormatCode.Char);
                 writer.WriteInt32(value.AsRune().Value);
@@ -311,8 +320,15 @@ public static class AmqpWriter
         PooledBufferWriter writer,
         AmqpValue value)
     {
-        var items = value.AsList();
         writer.WriteByte(AmqpFormatCode.Array32);
+        WriteArrayPayload(writer, value);
+    }
+
+    private static void WriteArrayPayload(
+        PooledBufferWriter writer,
+        AmqpValue value)
+    {
+        var items = value.AsList();
         var start = writer.Reserve(CompoundHeaderSize);
         if (items.Count == 0)
         {
@@ -321,31 +337,62 @@ public static class AmqpWriter
         else
         {
             var kind = items[0].Kind;
-            writer.WriteByte(GetArrayElementCode(kind));
-            foreach (var item in items)
+            if (kind == AmqpValueKind.List
+                && AreAllEmptyLists(items))
             {
-                WriteArrayElement(writer, kind, item);
+                writer.WriteByte(AmqpFormatCode.List0);
+            }
+            else
+            {
+                writer.WriteByte(GetArrayElementCode(kind));
+                foreach (var item in items)
+                {
+                    WriteArrayElement(writer, kind, item);
+                }
             }
         }
 
         EndCompound(writer, start, items.Count);
     }
 
+    private static bool AreAllEmptyLists(IReadOnlyList<AmqpValue> items)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i].AsList().Count != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static byte GetArrayElementCode(AmqpValueKind kind) =>
         kind switch
         {
+            AmqpValueKind.Null => AmqpFormatCode.Null,
             AmqpValueKind.Boolean => AmqpFormatCode.Boolean,
             AmqpValueKind.UInt8 => AmqpFormatCode.UByte,
+            AmqpValueKind.Int8 => AmqpFormatCode.Byte,
             AmqpValueKind.UInt16 => AmqpFormatCode.UShort,
+            AmqpValueKind.Int16 => AmqpFormatCode.Short,
             AmqpValueKind.UInt32 => AmqpFormatCode.UInt,
             AmqpValueKind.Int32 => AmqpFormatCode.Int,
             AmqpValueKind.UInt64 => AmqpFormatCode.ULong,
             AmqpValueKind.Int64 => AmqpFormatCode.Long,
+            AmqpValueKind.Single => AmqpFormatCode.Float,
+            AmqpValueKind.Double => AmqpFormatCode.Double,
+            AmqpValueKind.Decimal => AmqpFormatCode.Decimal128,
+            AmqpValueKind.Char => AmqpFormatCode.Char,
             AmqpValueKind.Timestamp => AmqpFormatCode.Timestamp,
             AmqpValueKind.Guid => AmqpFormatCode.Uuid,
             AmqpValueKind.Binary => AmqpFormatCode.Binary32,
             AmqpValueKind.String => AmqpFormatCode.String32,
             AmqpValueKind.Symbol => AmqpFormatCode.Symbol32,
+            AmqpValueKind.List => AmqpFormatCode.List32,
+            AmqpValueKind.Map => AmqpFormatCode.Map32,
+            AmqpValueKind.Array => AmqpFormatCode.Array32,
             _ => throw new ArgumentException($"An array of kind {kind} cannot be sent over AMQP 1.0.", nameof(kind)),
         };
 
@@ -354,28 +401,20 @@ public static class AmqpWriter
         AmqpValueKind kind,
         AmqpValue item)
     {
+        if (TryWriteNumericArrayElement(writer, kind, item))
+        {
+            return;
+        }
+
         switch (kind)
         {
+            case AmqpValueKind.Null:
+                break;
             case AmqpValueKind.Boolean:
                 writer.WriteByte(item.AsBoolean() ? (byte)1 : (byte)0);
                 break;
-            case AmqpValueKind.UInt8:
-                writer.WriteByte((byte)item.AsInt64());
-                break;
-            case AmqpValueKind.UInt16:
-                writer.WriteUInt16((ushort)item.AsInt64());
-                break;
-            case AmqpValueKind.UInt32:
-                writer.WriteUInt32((uint)item.AsInt64());
-                break;
-            case AmqpValueKind.Int32:
-                writer.WriteInt32((int)item.AsInt64());
-                break;
-            case AmqpValueKind.UInt64:
-                writer.WriteUInt64(item.AsUInt64());
-                break;
-            case AmqpValueKind.Int64:
-                writer.WriteInt64(item.AsInt64());
+            case AmqpValueKind.Char:
+                writer.WriteInt32(item.AsRune().Value);
                 break;
             case AmqpValueKind.Timestamp:
                 writer.WriteInt64(item.AsUnixMilliseconds());
@@ -389,6 +428,15 @@ public static class AmqpWriter
                 writer.WriteUInt32((uint)data.Length);
                 writer.WriteBytes(data);
                 break;
+            case AmqpValueKind.List:
+                WriteListPayload(writer, item);
+                break;
+            case AmqpValueKind.Map:
+                WriteMapPayload(writer, item.AsMap(), symbolKeys: false);
+                break;
+            case AmqpValueKind.Array:
+                WriteArrayPayload(writer, item);
+                break;
             default:
                 var text = item.AsString();
                 var length = Encoding.UTF8.GetByteCount(text);
@@ -398,13 +446,72 @@ public static class AmqpWriter
         }
     }
 
-    private static void WriteMapCore(
+    private static bool TryWriteNumericArrayElement(
+        PooledBufferWriter writer,
+        AmqpValueKind kind,
+        AmqpValue item)
+    {
+        switch (kind)
+        {
+            case AmqpValueKind.UInt8:
+                writer.WriteByte((byte)item.AsInt64());
+                return true;
+            case AmqpValueKind.Int8:
+                writer.WriteByte(unchecked((byte)item.AsInt64()));
+                return true;
+            case AmqpValueKind.UInt16:
+                writer.WriteUInt16((ushort)item.AsInt64());
+                return true;
+            case AmqpValueKind.Int16:
+                writer.WriteInt16((short)item.AsInt64());
+                return true;
+            case AmqpValueKind.UInt32:
+                writer.WriteUInt32((uint)item.AsInt64());
+                return true;
+            case AmqpValueKind.Int32:
+                writer.WriteInt32((int)item.AsInt64());
+                return true;
+            case AmqpValueKind.UInt64:
+                writer.WriteUInt64(item.AsUInt64());
+                return true;
+            case AmqpValueKind.Int64:
+                writer.WriteInt64(item.AsInt64());
+                return true;
+            case AmqpValueKind.Single:
+                writer.WriteInt32(BitConverter.SingleToInt32Bits(item.AsSingle()));
+                return true;
+            case AmqpValueKind.Double:
+                writer.WriteInt64(BitConverter.DoubleToInt64Bits(item.AsDouble()));
+                return true;
+            case AmqpValueKind.Decimal:
+                AmqpDecimalCodec.WriteDecimal128Payload(writer, item.AsDecimal());
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void WriteListPayload(
+        PooledBufferWriter writer,
+        AmqpValue value)
+    {
+        var items = value.AsList();
+        var start = writer.Reserve(CompoundHeaderSize);
+        foreach (var element in items)
+        {
+            WriteValue(writer, element);
+        }
+
+        EndCompound(writer, start, items.Count);
+    }
+
+    private static void WriteMapPayload(
         PooledBufferWriter writer,
         AmqpMap map,
         bool symbolKeys)
     {
         ArgumentNullException.ThrowIfNull(map);
-        var start = BeginMap(writer);
+        var start = writer.Reserve(CompoundHeaderSize);
         foreach (var (key, value) in map)
         {
             if (symbolKeys && key.Kind == AmqpValueKind.String)
@@ -420,6 +527,16 @@ public static class AmqpWriter
         }
 
         EndCompound(writer, start, map.Count * 2);
+    }
+
+    private static void WriteMapCore(
+        PooledBufferWriter writer,
+        AmqpMap map,
+        bool symbolKeys)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        writer.WriteByte(AmqpFormatCode.Map32);
+        WriteMapPayload(writer, map, symbolKeys);
     }
 
     private static void WriteText(

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using AdaskoTheBeAsT.Hare.Amqp.Protocol;
 using AdaskoTheBeAsT.Hare.Core.Messages;
@@ -8,19 +9,32 @@ namespace AdaskoTheBeAsT.Hare.Amqp.Consuming;
 /// <summary>Turns consumer options into the settings of a link.</summary>
 internal static class ConsumerLinkFactory
 {
+    private const uint UnsettledStateDurability = 2;
+    private const string NeverExpiryPolicy = "never";
+
     /// <summary>Creates the settings.</summary>
     /// <param name="options">The consumer options.</param>
     /// <param name="resumeOffset">Where a stream consumer goes on, or <see langword="null"/> for the first link.</param>
+    /// <param name="linkName">The link name to use.</param>
+    /// <param name="unsettled">Optional unsettled deliveries for AMQP 1.0 link recovery.</param>
+    /// <param name="incompleteUnsettled">Whether <paramref name="unsettled"/> was truncated to fit a frame.</param>
     public static LinkDefinition Create(
         AmqpConsumerOptions options,
-        long? resumeOffset) =>
+        long? resumeOffset,
+        string? linkName = null,
+        IReadOnlyDictionary<DeliveryTag, DeliveryState?>? unsettled = null,
+        bool incompleteUnsettled = false) =>
         new()
         {
-            Name = $"consumer-{Guid.NewGuid():N}",
+            Name = linkName ?? $"consumer-{Guid.NewGuid():N}",
             IsReceiver = true,
             IsPreSettled = options.SettleMode == AmqpSettleMode.PreSettled,
             SourceAddress = AmqpAddress.Queue(options.Queue).ToString(),
+            SourceDurability = options.LinkRecovery ? UnsettledStateDurability : null,
+            SourceExpiryPolicy = options.LinkRecovery ? NeverExpiryPolicy : null,
             Filter = CreateFilter(options, resumeOffset),
+            Unsettled = unsettled,
+            IncompleteUnsettled = incompleteUnsettled,
             Properties = CreateProperties(options),
         };
 

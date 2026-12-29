@@ -9,6 +9,7 @@ using AdaskoTheBeAsT.Hare.Amqp.Protocol;
 using AdaskoTheBeAsT.Hare.Amqp.Publishing;
 using AdaskoTheBeAsT.Hare.Core;
 using AdaskoTheBeAsT.Hare.Core.Buffers;
+using AdaskoTheBeAsT.Hare.Core.Diagnostics;
 using AdaskoTheBeAsT.Hare.Core.Messages;
 using AdaskoTheBeAsT.Hare.Core.Threading;
 
@@ -60,12 +61,16 @@ public sealed class AmqpPublisher
     {
         _owner = owner;
         _options = options;
+        LinkName = options.LinkName ?? $"publisher-{Guid.NewGuid():N}";
         _pipeline = new PublishPipeline(options, owner.Context.Metrics);
         _links = new LinkSupervisor<PublisherLink>(
             owner,
-            () => new PublisherLink(_pipeline, options.Address),
+            () => CreateLink(options),
             _pipeline.Window.Gate);
     }
+
+    /// <summary>Gets the AMQP 1.0 link name of this publisher.</summary>
+    public string LinkName { get; }
 
     /// <summary>Gets a task that finishes, without an error, when the publisher is closed.</summary>
     public Task Completion => _completion.Task;
@@ -79,31 +84,81 @@ public sealed class AmqpPublisher
     public ValueTask PublishAsync(
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken = default) =>
-        PublishCoreAsync(OutboundMessage.FromBody(body), buffer: null, cancellationToken);
+        HareTracing.HasListeners
+            ? PublishBodyTracedAsync(body, cancellationToken)
+            : PublishCoreAsync(OutboundMessage.FromBody(body), buffer: null, cancellationToken);
 
     /// <inheritdoc/>
-    [SuppressMessage(
-        "Reliability",
-        "CA2000:Dispose objects before losing scope",
-        Justification = "The buffer goes back to its pool.")]
     public ValueTask PublishAsync(
         AmqpMessage message,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(message);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposal) is not null, this);
-        var buffer = _buffers.Rent();
+        return HareTracing.HasListeners
+            ? PublishMessageTracedAsync(message, cancellationToken)
+            : PublishEncodedMessageAsync(message, cancellationToken);
+    }
+
+    /// <summary>Sends a message with an opaque body inside an AMQP 1.0 transaction.</summary>
+    public async ValueTask PublishAsync(
+        ReadOnlyMemory<byte> body,
+        AmqpTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        transaction.EnsureActive();
+        using var activity = HareTracing.HasListeners
+            ? AmqpTracing.StartPublishBody(_options.Address, body.Length)
+            : null;
         try
         {
-            message.Write(buffer);
+            if (activity?.Id is { Length: > 0 })
+            {
+                await PublishEncodedTransactionalAsync(
+                        HareTracing.CreateTracedMessage(activity, body),
+                        transaction,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await PublishTransactionalCoreAsync(
+                        OutboundMessage.FromBody(body),
+                        buffer: null,
+                        transaction,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
-        catch
+        catch (Exception exception)
         {
-            _buffers.Return(buffer);
+            HareTracing.RecordError(activity, exception);
             throw;
         }
+    }
 
-        return PublishCoreAsync(OutboundMessage.FromEncoded(buffer.WrittenMemory), buffer, cancellationToken);
+    /// <summary>Sends a message with properties inside an AMQP 1.0 transaction.</summary>
+    public async ValueTask PublishAsync(
+        AmqpMessage message,
+        AmqpTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(transaction);
+        transaction.EnsureActive();
+        using var activity = HareTracing.HasListeners
+            ? AmqpTracing.StartPublishMessage(_options.Address, message)
+            : null;
+        var traced = HareTracing.WithTraceContext(activity, message);
+        try
+        {
+            await PublishEncodedTransactionalAsync(traced, transaction, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -112,7 +167,9 @@ public sealed class AmqpPublisher
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(bodies);
-        return PublishBodiesBatchAsync(bodies, cancellationToken);
+        return HareTracing.HasListeners
+            ? PublishBodiesBatchTracedAsync(bodies, cancellationToken)
+            : PublishBodiesBatchAsync(bodies, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -121,7 +178,39 @@ public sealed class AmqpPublisher
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(messages);
-        return PublishMessagesBatchAsync(messages, cancellationToken);
+        return HareTracing.HasListeners
+            ? PublishMessagesBatchTracedAsync(messages, cancellationToken)
+            : PublishMessagesBatchAsync(messages, cancellationToken);
+    }
+
+    /// <summary>Sends a batch of opaque bodies inside an AMQP 1.0 transaction.</summary>
+    public async ValueTask PublishBatchAsync(
+        IReadOnlyList<ReadOnlyMemory<byte>> bodies,
+        AmqpTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bodies);
+        ArgumentNullException.ThrowIfNull(transaction);
+        transaction.EnsureActive();
+        for (var i = 0; i < bodies.Count; i++)
+        {
+            await PublishAsync(bodies[i], transaction, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Sends a batch of messages inside an AMQP 1.0 transaction.</summary>
+    public async ValueTask PublishBatchAsync(
+        IReadOnlyList<AmqpMessage> messages,
+        AmqpTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(transaction);
+        transaction.EnsureActive();
+        for (var i = 0; i < messages.Count; i++)
+        {
+            await PublishAsync(messages[i], transaction, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -154,6 +243,192 @@ public sealed class AmqpPublisher
             && exception is ConnectionClosedException)
         {
             throw new PublishOutcomeUnknownException("The publisher was closed while a batch was sent.", exception);
+        }
+    }
+
+    private PublisherLink CreateLink(AmqpPublisherOptions options)
+    {
+        var linkName = options.LinkRecovery || options.LinkName is not null
+            ? LinkName
+            : $"publisher-{Guid.NewGuid():N}";
+        return new PublisherLink(
+            _pipeline,
+            options.Address,
+            linkName,
+            options.LinkRecovery,
+            _owner.Context.Options.MaxFrameSize);
+    }
+
+    [SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The buffer goes back to its pool.")]
+    private ValueTask PublishEncodedMessageAsync(
+        AmqpMessage message,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposal) is not null, this);
+        var buffer = _buffers.Rent();
+        try
+        {
+            message.Write(buffer);
+        }
+        catch
+        {
+            _buffers.Return(buffer);
+            throw;
+        }
+
+        return PublishCoreAsync(OutboundMessage.FromEncoded(buffer.WrittenMemory), buffer, cancellationToken);
+    }
+
+    [SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The buffer goes back to its pool.")]
+    private ValueTask PublishEncodedTransactionalAsync(
+        AmqpMessage message,
+        AmqpTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposal) is not null, this);
+        var buffer = _buffers.Rent();
+        try
+        {
+            message.Write(buffer);
+        }
+        catch
+        {
+            _buffers.Return(buffer);
+            throw;
+        }
+
+        return PublishTransactionalCoreAsync(
+            OutboundMessage.FromEncoded(buffer.WrittenMemory),
+            buffer,
+            transaction,
+            cancellationToken);
+    }
+
+    private async ValueTask PublishTransactionalCoreAsync(
+        OutboundMessage message,
+        PooledBufferWriter? buffer,
+        AmqpTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        ValueTask answer;
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposal) is not null, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            await _pipeline.WaitForCapacityAsync(cancellationToken).ConfigureAwait(false);
+            await _pipeline.Window.EnterAsync(cancellationToken).ConfigureAwait(false);
+            var keepsContent = buffer is null && !cancellationToken.CanBeCanceled;
+            var publish = PendingPublish.Rent();
+            try
+            {
+                _pipeline.PublishTransactional(message, publish, keepsContent, transaction);
+            }
+            catch
+            {
+                publish.Discard();
+                throw;
+            }
+
+            answer = publish.WaitAsync(cancellationToken);
+        }
+        finally
+        {
+            if (buffer is not null)
+            {
+                _buffers.Return(buffer);
+            }
+        }
+
+        await answer.ConfigureAwait(false);
+    }
+
+    private async ValueTask PublishBodyTracedAsync(
+        ReadOnlyMemory<byte> body,
+        CancellationToken cancellationToken)
+    {
+        using var activity = AmqpTracing.StartPublishBody(_options.Address, body.Length);
+        try
+        {
+            if (activity?.Id is { Length: > 0 })
+            {
+                await PublishEncodedMessageAsync(HareTracing.CreateTracedMessage(activity, body), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await PublishCoreAsync(OutboundMessage.FromBody(body), buffer: null, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishMessageTracedAsync(
+        AmqpMessage message,
+        CancellationToken cancellationToken)
+    {
+        using var activity = AmqpTracing.StartPublishMessage(_options.Address, message);
+        var traced = HareTracing.WithTraceContext(activity, message);
+        try
+        {
+            await PublishEncodedMessageAsync(traced, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishBodiesBatchTracedAsync(
+        IReadOnlyList<ReadOnlyMemory<byte>> bodies,
+        CancellationToken cancellationToken)
+    {
+        using var activity = AmqpTracing.StartPublishBatch(_options.Address, bodies.Count);
+        try
+        {
+            if (activity?.Id is { Length: > 0 }
+                && bodies.Count > 0)
+            {
+                await PublishMessagesBatchAsync(AmqpTracing.WithTraceContext(activity, bodies), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await PublishBodiesBatchAsync(bodies, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishMessagesBatchTracedAsync(
+        IReadOnlyList<AmqpMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        using var activity = AmqpTracing.StartPublishBatch(_options.Address, messages.Count);
+        var traced = AmqpTracing.WithTraceContext(activity, messages);
+        try
+        {
+            await PublishMessagesBatchAsync(traced, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
         }
     }
 

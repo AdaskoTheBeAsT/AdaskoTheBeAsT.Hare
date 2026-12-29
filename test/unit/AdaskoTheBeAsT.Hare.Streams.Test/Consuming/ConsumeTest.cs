@@ -278,11 +278,11 @@ public sealed class ConsumeTest
                 TestChunk.OfEntries(
                     0,
                     1,
-                    TestChunk.Batch(compression: 2, count: 1, uncompressedLength: 10, [1, 2, 3])));
+                    TestChunk.Batch(compression: 5, count: 1, uncompressedLength: 10, [1, 2, 3])));
         await consumer.Completion;
 
         consumer.CloseReason!.InnerException.Should().BeOfType<NotSupportedException>();
-        consumer.CloseReason.Message.Should().Contain("Snappy");
+        consumer.CloseReason.Message.Should().Contain("5");
         broker.Connections.Should().HaveCount(2);
     }
 

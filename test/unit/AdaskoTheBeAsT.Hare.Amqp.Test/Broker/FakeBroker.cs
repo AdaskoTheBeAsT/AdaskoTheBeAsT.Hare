@@ -19,6 +19,7 @@ internal sealed class FakeBroker
 {
     private readonly ConcurrentQueue<BrokerConnection> _connections = new();
     private volatile Func<BrokerConnection, BrokerFrame, bool>? _interceptor;
+    private int _nextReplyQueueId;
 
     public FakeBroker(CancellationToken cancellationToken)
     {
@@ -68,6 +69,8 @@ internal sealed class FakeBroker
 
     /// <summary>Gets a function that answers management requests, or returns null to stay silent.</summary>
     public Func<string, string, AmqpValue, BrokerResponse?> Answer { get; init; } = AnswerDefault;
+
+    public int NextReplyQueueId() => Interlocked.Increment(ref _nextReplyQueueId);
 
     public bool OnFrame(
         BrokerConnection connection,

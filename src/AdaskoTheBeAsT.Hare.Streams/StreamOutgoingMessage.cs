@@ -47,6 +47,29 @@ public readonly record struct StreamOutgoingMessage
     /// <summary>Gets the length of an opaque body. It is zero when the body is one typed value.</summary>
     internal int BodyLength => _message?.Body.Length ?? _body.Length;
 
+    internal string? MessageIdText =>
+        _message?.Properties is { } props ? Core.Diagnostics.HareTracing.FormatIdentifier(props.MessageId) : null;
+
+    internal string? ConversationIdText =>
+        _message?.Properties is { } props ? Core.Diagnostics.HareTracing.FormatIdentifier(props.CorrelationId) : null;
+
+    internal StreamOutgoingMessage WithTraceContext(System.Diagnostics.Activity? activity)
+    {
+        if (activity?.Id is not { Length: > 0 })
+        {
+            return this;
+        }
+
+        var tracedMessage = _message is null
+            ? Core.Diagnostics.HareTracing.CreateTracedMessage(activity, _body)
+            : Core.Diagnostics.HareTracing.WithTraceContext(activity, _message);
+        return new StreamOutgoingMessage(tracedMessage)
+        {
+            FilterValue = FilterValue,
+            PublishingId = PublishingId,
+        };
+    }
+
     internal void Write(PooledBufferWriter writer)
     {
         if (_message is null)

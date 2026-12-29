@@ -10,7 +10,9 @@ namespace AdaskoTheBeAsT.Hare.Streams;
 /// Asks the broker for the partitions whose binding key equals the routing key. It remembers the answers, so use one
 /// instance per producer, and create a new producer after the bindings changed.
 /// </summary>
-public sealed class BindingKeyPartitionRouter : IPartitionRouter
+public sealed class BindingKeyPartitionRouter
+    : IPartitionRouter,
+        IPartitionTopologyObserver
 {
     private const int MaxRememberedKeys = 10_000;
 
@@ -22,6 +24,11 @@ public sealed class BindingKeyPartitionRouter : IPartitionRouter
         _routes.TryGetValue(context.RoutingKey, out var route)
             ? ValueTask.FromResult(route)
             : AskBrokerAsync(context, cancellationToken);
+
+    /// <summary>Forgets all cached routing answers so the next publish queries the broker again.</summary>
+    public void ClearCache() => _routes.Clear();
+
+    void IPartitionTopologyObserver.OnPartitionsChanged(ReadOnlyMemory<string> partitions) => ClearCache();
 
     private async ValueTask<ReadOnlyMemory<string>> AskBrokerAsync(
         PartitionRoutingContext context,

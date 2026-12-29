@@ -128,6 +128,18 @@ public ref struct AmqpReader
             : throw Unexpected(code, "timestamp");
     }
 
+    public decimal ReadDecimal()
+    {
+        var code = ReadRawByte();
+        return code switch
+        {
+            AmqpFormatCode.Decimal32 => AmqpDecimalCodec.ReadDecimal32(Take(4)),
+            AmqpFormatCode.Decimal64 => AmqpDecimalCodec.ReadDecimal64(Take(8)),
+            AmqpFormatCode.Decimal128 => AmqpDecimalCodec.ReadDecimal128(Take(16)),
+            _ => throw Unexpected(code, "decimal"),
+        };
+    }
+
     public ReadOnlySpan<byte> ReadBinary()
     {
         var code = ReadRawByte();
@@ -272,9 +284,18 @@ public ref struct AmqpReader
         string expected) =>
         new($"The AMQP format code 0x{code:x2} is not valid for {expected}.");
 
-    private AmqpValue ReadArrayValue()
+    private static bool IsZeroWidthCode(byte code) =>
+        code is AmqpFormatCode.Null
+            or AmqpFormatCode.True
+            or AmqpFormatCode.False
+            or AmqpFormatCode.UInt0
+            or AmqpFormatCode.ULong0
+            or AmqpFormatCode.List0;
+
+    private AmqpValue ReadArrayValue() => ReadArrayPayload(ReadRawByte() == AmqpFormatCode.Array32);
+
+    private AmqpValue ReadArrayPayload(bool isWide)
     {
-        var isWide = ReadRawByte() == AmqpFormatCode.Array32;
         var size = isWide ? ReadLength() : ReadRawByte();
         var items = new AmqpReader(Take(size), _depth + 1);
         var count = isWide ? items.ReadLength() : items.ReadRawByte();
@@ -286,7 +307,8 @@ public ref struct AmqpReader
             code = items.ReadRawByte();
         }
 
-        if (count > Math.Max(items.Remaining, MaximumEmptyArrayElements))
+        var maxCount = IsZeroWidthCode(code) ? MaximumEmptyArrayElements : items.Remaining;
+        if (count > maxCount)
         {
             throw new HareProtocolException("An AMQP array is longer than its content.");
         }
@@ -294,12 +316,54 @@ public ref struct AmqpReader
         var values = count == 0 ? [] : new AmqpValue[count];
         for (var i = 0; i < values.Length; i++)
         {
-            values[i] = code is AmqpFormatCode.List8 or AmqpFormatCode.List32
-                ? throw new HareProtocolException("AMQP arrays of lists are not supported.")
-                : items.ReadPrimitive(code);
+            values[i] = items.ReadArrayElement(code);
         }
 
         return AmqpValue.FromArray(values);
+    }
+
+    private AmqpValue ReadArrayElement(byte code) =>
+        code switch
+        {
+            AmqpFormatCode.List0 => AmqpValue.FromList(),
+            AmqpFormatCode.List8 => ReadListItems(isWide: false),
+            AmqpFormatCode.List32 => ReadListItems(isWide: true),
+            AmqpFormatCode.Map8 => AmqpValue.FromMap(ReadMapItems(isWide: false)),
+            AmqpFormatCode.Map32 => AmqpValue.FromMap(ReadMapItems(isWide: true)),
+            AmqpFormatCode.Array8 => ReadArrayPayload(isWide: false),
+            AmqpFormatCode.Array32 => ReadArrayPayload(isWide: true),
+            _ => ReadPrimitive(code),
+        };
+
+    private AmqpValue ReadListItems(bool isWide)
+    {
+        var items = ReadCompound(isWide, out var count);
+        var values = count == 0 ? [] : new AmqpValue[count];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = items.ReadValue();
+        }
+
+        return AmqpValue.FromList(values);
+    }
+
+    private AmqpMap ReadMapItems(bool isWide)
+    {
+        var items = ReadCompound(isWide, out var count);
+        if ((count & 1) != 0)
+        {
+            throw new HareProtocolException("An AMQP map has a key without a value.");
+        }
+
+        var pairCount = count / 2;
+        var map = new AmqpMap(pairCount);
+        for (var i = 0; i < pairCount; i++)
+        {
+            var key = items.ReadValue();
+            map.Add(key, items.ReadValue());
+        }
+
+        return map;
     }
 
     private AmqpValue ReadPrimitive(byte code) =>
@@ -327,6 +391,9 @@ public ref struct AmqpReader
                 BinaryPrimitives.ReadInt32BigEndian(Take(sizeof(int)))),
             AmqpFormatCode.Double => BitConverter.Int64BitsToDouble(
                 BinaryPrimitives.ReadInt64BigEndian(Take(sizeof(long)))),
+            AmqpFormatCode.Decimal32 => AmqpDecimalCodec.ReadDecimal32(Take(4)),
+            AmqpFormatCode.Decimal64 => AmqpDecimalCodec.ReadDecimal64(Take(8)),
+            AmqpFormatCode.Decimal128 => AmqpDecimalCodec.ReadDecimal128(Take(16)),
             AmqpFormatCode.Char => ReadRune(),
             AmqpFormatCode.Timestamp => AmqpValue.FromUnixMilliseconds(
                 BinaryPrimitives.ReadInt64BigEndian(Take(sizeof(long)))),

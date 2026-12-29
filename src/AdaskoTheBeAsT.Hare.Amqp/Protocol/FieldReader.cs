@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using AdaskoTheBeAsT.Hare.Core;
 using AdaskoTheBeAsT.Hare.Core.Messages;
@@ -41,7 +42,65 @@ internal ref struct FieldReader
 
     public string? ReadText() => TryNext() ? _items.ReadText() : null;
 
+    public ReadOnlySpan<byte> ReadBinarySpan() => TryNext() ? _items.ReadBinary() : [];
+
+    public byte[]? ReadBinary() => TryNext() ? _items.ReadBinary().ToArray() : null;
+
     public AmqpMap? ReadMap() => TryNext() ? _items.ReadMapValue() : null;
+
+    public string[]? ReadSymbolArray()
+    {
+        if (!TryNext())
+        {
+            return null;
+        }
+
+        var value = _items.ReadValue();
+        if (value.TryGetString(out var single))
+        {
+            return [single];
+        }
+
+        if (value.Kind != AmqpValueKind.Array)
+        {
+            throw new HareProtocolException("An AMQP symbol or symbol array was expected.");
+        }
+
+        var items = value.AsList();
+        var symbols = new string[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            symbols[i] = items[i].TryGetString(out var text)
+                ? text
+                : throw new HareProtocolException("An AMQP symbol array contains a non-symbol element.");
+        }
+
+        return symbols;
+    }
+
+    public Dictionary<DeliveryTag, DeliveryState?>? ReadUnsettledMap()
+    {
+        if (!TryNext())
+        {
+            return null;
+        }
+
+        var entries = _items.ReadMap(out var pairCount);
+        var map = new Dictionary<DeliveryTag, DeliveryState?>(pairCount);
+        for (var i = 0; i < pairCount; i++)
+        {
+            if (entries.TryReadNull())
+            {
+                throw new HareProtocolException("The unsettled map MUST NOT contain null keys.");
+            }
+
+            var tag = DeliveryTag.FromSpan(entries.ReadBinary());
+            var state = DeliveryState.Read(ref entries);
+            map[tag] = state;
+        }
+
+        return map;
+    }
 
     public AmqpValue ReadValue() => TryNext() ? _items.ReadValue() : default;
 

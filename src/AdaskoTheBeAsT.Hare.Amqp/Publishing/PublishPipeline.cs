@@ -23,6 +23,7 @@ internal sealed class PublishPipeline
     private const int KeyBatchSize = 64;
 
     private readonly bool _republish;
+    private readonly SenderRecoveryState? _recovery;
     private readonly HareMetrics _metrics;
     private readonly Queue<QueuedMessage> _waiting = new();
 
@@ -32,6 +33,7 @@ internal sealed class PublishPipeline
     private uint _sentStart;
     private uint _sentEnd;
     private PublisherLink? _link;
+    private HareException? _lastDetachReason;
     private ulong _lastKey;
     private long _offset;
     private bool _isSuspended;
@@ -41,6 +43,7 @@ internal sealed class PublishPipeline
         HareMetrics metrics)
     {
         _republish = options.RepublishUnconfirmed;
+        _recovery = options.LinkRecovery ? new SenderRecoveryState(options.RepublishUnconfirmed) : null;
         _metrics = metrics;
         Window = new PublishWindow(options.MaxUnconfirmed);
         var size = BitOperations.RoundUpToPowerOf2((uint)options.MaxUnconfirmed);
@@ -58,6 +61,23 @@ internal sealed class PublishPipeline
         Volatile.Read(ref _link) is { } link
             ? link.Session.Frames.WaitForCapacityAsync(cancellationToken)
             : ValueTask.CompletedTask;
+
+    /// <summary>Snapshots unsettled deliveries for an AMQP 1.0 link-recovery <c>Attach</c> frame.</summary>
+    public IReadOnlyDictionary<DeliveryTag, DeliveryState?>? BuildAttachUnsettled(
+        int maxFrameSize,
+        out bool incomplete)
+    {
+        if (_recovery is null)
+        {
+            incomplete = false;
+            return null;
+        }
+
+        lock (Window.Gate)
+        {
+            return _recovery.BuildAttachUnsettled(maxFrameSize, out incomplete);
+        }
+    }
 
     /// <summary>Sends a message or puts it in the queue. The caller took a place in <see cref="Window"/>.</summary>
     /// <param name="message">The message.</param>
@@ -89,6 +109,52 @@ internal sealed class PublishPipeline
         return wasSuspended;
     }
 
+    /// <summary>Sends a message inside an active AMQP 1.0 transaction on the current connection.</summary>
+    public void PublishTransactional(
+        in OutboundMessage message,
+        PendingPublish publish,
+        bool keepsContent,
+        AmqpTransaction transaction)
+    {
+        FrameConnection? frames;
+        OutboundFlush flush;
+        lock (Window.Gate)
+        {
+            if (_link is not { IsOpen: true } link)
+            {
+                Window.Leave(1);
+                throw transaction.Engine.Frames.IsOpen
+                    ? new ConnectionClosedException("The publisher link is not attached.")
+                    : transaction.Engine.Frames.CreateClosedException();
+            }
+
+            if (!ReferenceEquals(link.Session.Engine, transaction.Engine))
+            {
+                Window.Leave(1);
+                throw new InvalidOperationException(
+                    "The publisher is attached to a different AMQP connection than the transaction.");
+            }
+
+            var key = ++_lastKey;
+            Window.Add(key, publish);
+            _metrics.Published();
+            frames = link.Session.Frames;
+            var queued = new QueuedMessage(key, message, transaction.IdBytes);
+            flush = default;
+            if (_waiting.Count != 0
+                || (_recovery?.HasPendingResume ?? false)
+                || !TrySendCore(queued, deferFlush: true, out flush))
+            {
+                _waiting.Enqueue(keepsContent ? queued : queued.Copy());
+            }
+        }
+
+        if (flush.IsPending)
+        {
+            frames?.FlushOutput(flush);
+        }
+    }
+
     /// <summary>
     /// Sends a batch segment or puts its messages in the queue under one gate acquisition. The caller took
     /// <see cref="IOutboundMessageBatch.Count"/> places in <see cref="Window"/>.
@@ -111,7 +177,8 @@ internal sealed class PublishPipeline
                 var index = 0;
                 while (index < count)
                 {
-                    if (_waiting.Count == 0
+                    if (_recovery is null
+                        && _waiting.Count == 0
                         && _link is { } link
                         && TrySendFastPrefixLocked(
                             link,
@@ -153,21 +220,26 @@ internal sealed class PublishPipeline
         return wasSuspended;
     }
 
-    /// <summary>Sends on this link from now on. The caller holds the gate.</summary>
+    /// <summary>Sends on this link from now on and reconciles unsettled deliveries when recovery is enabled.</summary>
     [SuppressMessage(
         "Concurrency",
         "ParallelChecker:Data race",
         Justification = "The session calls it while it holds the gate.")]
-    public void Attach(PublisherLink link)
+    public void Attach(
+        PublisherLink link,
+        AttachPerformative attach)
     {
         Volatile.Write(ref _link, link);
         _sentStart = link.NextDeliveryId;
         _sentEnd = _sentStart;
         _offset = 0;
+        _recovery?.Reconcile(attach, Window, _metrics, _lastDetachReason);
+        _lastDetachReason = null;
     }
 
     /// <summary>
-    /// Ends the use of a link. The outcome of the messages without an answer is unknown. The caller holds the gate.
+    /// Ends the use of a link. The outcome of the messages without an answer is unknown unless link recovery retains
+    /// them. The caller holds the gate.
     /// </summary>
     [SuppressMessage(
         "Concurrency",
@@ -183,12 +255,11 @@ internal sealed class PublishPipeline
         }
 
         Volatile.Write(ref _link, value: null);
+        _lastDetachReason = reason;
         _offset = 0;
-        var notStarted = _republish ? _waiting.ToArray() : [];
-        if (_republish)
-        {
-            _waiting.Clear();
-        }
+        var notStarted = _waiting.ToArray();
+        _waiting.Clear();
+        _recovery?.OnDetached();
 
         for (; _sentStart != _sentEnd; _sentStart = unchecked(_sentStart + 1))
         {
@@ -198,12 +269,18 @@ internal sealed class PublishPipeline
                 continue;
             }
 
-            if (_republish)
+            if (_recovery is not null
+                && !sent.IsTransactional)
+            {
+                // Owned by _recovery._unsettled; reconciled on next Attach.
+            }
+            else if (_republish && !sent.IsTransactional)
             {
                 _waiting.Enqueue(sent.AsSent());
             }
             else
             {
+                sent.Release();
                 Window.Complete(sent.Key, CreateUnknownOutcome(reason));
             }
 
@@ -212,13 +289,27 @@ internal sealed class PublishPipeline
 
         foreach (var queued in notStarted)
         {
-            _waiting.Enqueue(queued);
+            if (queued.IsTransactional)
+            {
+                queued.Release();
+                Window.Complete(queued.Key, reason);
+            }
+            else
+            {
+                _waiting.Enqueue(queued);
+            }
         }
     }
 
-    /// <summary>Sends the waiting messages as far as credit and window allow. The caller holds the gate.</summary>
+    /// <summary>Sends pending recovery actions and waiting messages as far as credit and window allow.</summary>
     public void SendWaiting()
     {
+        if (_recovery is not null
+            && !DrainResumeQueue())
+        {
+            return;
+        }
+
         while (_waiting.TryPeek(out var queued)
                && TrySend(queued))
         {
@@ -252,6 +343,7 @@ internal sealed class PublishPipeline
             var key = sent.Key;
             sent.Release();
             sent = default;
+            _recovery?.OnSettled(id);
             if (disposition.Outcome != AmqpOutcome.Accepted)
             {
                 Reject(key, disposition);
@@ -301,6 +393,7 @@ internal sealed class PublishPipeline
                 sent = default;
             }
 
+            _recovery?.DisposeAll();
             Window.Fail(CreateUnknownOutcome(reason), reason);
         }
     }
@@ -331,6 +424,59 @@ internal sealed class PublishPipeline
         error?.Details is { } details && details.TryGetValue(key, out var value) && value.TryGetString(out var text)
             ? text
             : null;
+
+    private bool DrainResumeQueue()
+    {
+        if (_link is not { } link)
+        {
+            return false;
+        }
+
+        while (_recovery!.TryPeekResume(out var action))
+        {
+            if (!TrySendResumeAction(link, in action))
+            {
+                return false;
+            }
+
+            _recovery.DequeueResume();
+        }
+
+        return true;
+    }
+
+    private bool TrySendResumeAction(
+        PublisherLink link,
+        in PendingResumeAction action)
+    {
+        var isSettleOnly = action.Kind == ResumeActionKind.SettleOnly;
+        var isResumed = action.Kind != ResumeActionKind.Resend;
+        var sent = link.TrySendCustom(
+            action.ResumePayload,
+            ref _offset,
+            action.Tag.Memory,
+            transactionId: default,
+            isResumed,
+            action.State,
+            settledOverride: isSettleOnly ? true : null,
+            deferFlush: false,
+            out _);
+        if (!sent)
+        {
+            return false;
+        }
+
+        _offset = 0;
+        if (!isSettleOnly)
+        {
+            _sentEnd = link.NextDeliveryId;
+            var deliveryId = unchecked(_sentEnd - 1);
+            _sent[deliveryId & _mask] = new QueuedMessage(action.Message.Key, message: default);
+            _recovery!.TrackResumed(deliveryId, action.Tag, action.Message);
+        }
+
+        return true;
+    }
 
     private void Accept(ReadOnlySpan<ulong> keys)
     {
@@ -392,7 +538,8 @@ internal sealed class PublishPipeline
         out OutboundFlush flush)
     {
         var queued = new QueuedMessage(key, message);
-        if (_republish && !keepsContent)
+        var retainCopy = _republish || _recovery is not null;
+        if (retainCopy && !keepsContent)
         {
             queued = queued.Copy();
             keepsContent = true;
@@ -400,6 +547,7 @@ internal sealed class PublishPipeline
 
         flush = default;
         if (_waiting.Count == 0
+            && (_recovery is null || !_recovery.HasPendingResume)
             && TrySendCore(queued, deferFlush: true, out flush))
         {
             return false;
@@ -474,28 +622,63 @@ internal sealed class PublishPipeline
             return true;
         }
 
-        var sent = deferFlush
-            ? link.TryEnqueue(queued.Message, ref _offset, out flush)
-            : link.TrySend(queued.Message, ref _offset);
-        if (!sent)
+        var useRecoveryTag = _recovery is not null && !queued.IsTransactional;
+        if (!SendTransfer(link, in queued, useRecoveryTag, deferFlush, out flush))
         {
             return false;
         }
 
         _offset = 0;
         _sentEnd = link.NextDeliveryId;
-        ref var entry = ref _sent[unchecked(_sentEnd - 1) & _mask];
-        if (_republish)
+        var deliveryId = unchecked(_sentEnd - 1);
+        ref var entry = ref _sent[deliveryId & _mask];
+        if (useRecoveryTag)
+        {
+            _recovery!.TrackSent(deliveryId, in queued);
+            entry = new QueuedMessage(queued.Key, message: default);
+        }
+        else if (_republish && !queued.IsTransactional)
         {
             entry = queued;
         }
         else
         {
             queued.Release();
-            entry = new QueuedMessage(queued.Key, message: default);
+            entry = new QueuedMessage(queued.Key, message: default, queued.IsTransactional ? [] : null);
         }
 
         return true;
+    }
+
+    private bool SendTransfer(
+        PublisherLink link,
+        in QueuedMessage queued,
+        bool useRecoveryTag,
+        bool deferFlush,
+        out OutboundFlush flush)
+    {
+        if (queued.IsTransactional || useRecoveryTag)
+        {
+            var deliveryTag = useRecoveryTag ? DeliveryTag.FromUInt64(queued.Key).Memory : default;
+            return link.TrySendCustom(
+                queued.Message,
+                ref _offset,
+                deliveryTag,
+                queued.TransactionId,
+                isResumed: false,
+                state: null,
+                settledOverride: null,
+                deferFlush,
+                out flush);
+        }
+
+        if (deferFlush)
+        {
+            return link.TryEnqueue(queued.Message, ref _offset, out flush);
+        }
+
+        flush = default;
+        return link.TrySend(queued.Message, ref _offset);
     }
 
     private void FailWaiting(Exception reason)

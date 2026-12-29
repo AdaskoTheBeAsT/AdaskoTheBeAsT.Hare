@@ -4,6 +4,9 @@ namespace AdaskoTheBeAsT.Hare.Amqp.Protocol;
 internal static class ErrorCondition
 {
     public const string NotImplemented = "amqp:not-implemented";
+    public const string TransactionUnknownId = "amqp:transaction:unknown-id";
+    public const string TransactionRollback = "amqp:transaction:rollback";
+    public const string TransactionTimeout = "amqp:transaction:timeout";
 
     /// <summary>
     /// Returns whether repeating the operation later can succeed. A deleted resource counts, because attaching again

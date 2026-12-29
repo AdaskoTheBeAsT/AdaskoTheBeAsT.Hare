@@ -1,9 +1,11 @@
 using System;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Amqp091.Diagnostics;
 using AdaskoTheBeAsT.Hare.Amqp091.Protocol;
+using AdaskoTheBeAsT.Hare.Core.Diagnostics;
 
 namespace AdaskoTheBeAsT.Hare.Amqp091.Channels;
 
@@ -89,20 +91,24 @@ internal sealed class DeliveryWorker
                     continue;
                 }
 
+                Activity? activity = null;
                 try
                 {
                     _session.Connection.Metrics.Consumed();
                     _delivery.Assign(in message);
+                    activity = HareTracing.HasListeners ? Amqp091Tracing.StartProcess(_options.Queue, _delivery) : null;
+
                     await InvokeForBatchAsync(batch, i, ref taken, ref batchLimit, handlerToken).ConfigureAwait(false);
                     OnHandledSingle(maxAckBatch);
                 }
                 catch (Exception exception)
                 {
                     FlushPendingAcks();
-                    OnFailed(exception, handlerToken);
+                    OnFailed(exception, handlerToken, activity);
                 }
                 finally
                 {
+                    activity?.Dispose();
                     _delivery.Clear();
                     message.Release();
                 }
@@ -124,6 +130,7 @@ internal sealed class DeliveryWorker
                 return;
             }
 
+            Activity? activity = null;
             try
             {
                 if (!IsWaiting(message.Method.DeliveryTag))
@@ -133,15 +140,21 @@ internal sealed class DeliveryWorker
 
                 _session.Connection.Metrics.Consumed();
                 _delivery.Assign(in message);
+                if (HareTracing.HasListeners)
+                {
+                    activity = Amqp091Tracing.StartProcess(_options.Queue, _delivery);
+                }
+
                 await _handler(_delivery, handlerToken).ConfigureAwait(false);
                 OnHandled();
             }
             catch (Exception exception)
             {
-                OnFailed(exception, handlerToken);
+                OnFailed(exception, handlerToken, activity);
             }
             finally
             {
+                activity?.Dispose();
                 _delivery.Clear();
                 message.Release();
             }
@@ -269,12 +282,14 @@ internal sealed class DeliveryWorker
 
     private void OnFailed(
         Exception exception,
-        CancellationToken handlerToken)
+        CancellationToken handlerToken,
+        Activity? activity)
     {
         // A handler that obeys the token of a closing consumer has not failed. The message goes back.
         var isStopped = exception is OperationCanceledException && handlerToken.IsCancellationRequested;
         if (!isStopped)
         {
+            HareTracing.RecordError(activity, exception);
             _session.Connection.Metrics.HandlerFailed();
             Amqp091Log.HandlerFailed(
                 _session.Connection.Logger,

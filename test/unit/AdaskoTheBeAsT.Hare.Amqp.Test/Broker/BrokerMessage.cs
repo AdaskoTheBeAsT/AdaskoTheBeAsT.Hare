@@ -7,4 +7,8 @@ internal sealed record BrokerMessage(
     BrokerLink Link,
     uint DeliveryId,
     int FrameCount,
-    ReadOnlyMemory<byte> Encoded);
+    ReadOnlyMemory<byte> Encoded,
+    byte[]? DeliveryTag = null,
+    byte[]? TransactionId = null,
+    bool IsResumed = false,
+    bool IsSettled = false);

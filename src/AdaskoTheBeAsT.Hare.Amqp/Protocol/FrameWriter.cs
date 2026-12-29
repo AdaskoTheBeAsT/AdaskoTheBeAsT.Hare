@@ -97,6 +97,39 @@ internal static class FrameWriter
         }
     }
 
+    public static void WriteOptionalSymbols(
+        PooledBufferWriter writer,
+        string[]? symbols)
+    {
+        if (symbols is null or { Length: 0 })
+        {
+            AmqpWriter.WriteNull(writer);
+            return;
+        }
+
+        var items = new AmqpValue[symbols.Length];
+        for (var i = 0; i < symbols.Length; i++)
+        {
+            items[i] = AmqpValue.FromSymbol(symbols[i]);
+        }
+
+        AmqpWriter.WriteValue(writer, AmqpValue.FromArray(items));
+    }
+
+    public static void WriteOptionalSymbol(
+        PooledBufferWriter writer,
+        string? value)
+    {
+        if (value is null)
+        {
+            AmqpWriter.WriteNull(writer);
+        }
+        else
+        {
+            AmqpWriter.WriteSymbol(writer, value);
+        }
+    }
+
     public static void WriteNulls(
         PooledBufferWriter writer,
         int count)

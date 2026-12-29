@@ -17,5 +17,13 @@ internal sealed class BrokerSession
 
     public uint PartialDeliveryId { get; set; }
 
+    public byte[]? PartialDeliveryTag { get; set; }
+
+    public byte[]? PartialTransactionId { get; set; }
+
+    public bool PartialIsResumed { get; set; }
+
+    public bool PartialIsSettled { get; set; }
+
     public int PartialFrames { get; set; }
 }

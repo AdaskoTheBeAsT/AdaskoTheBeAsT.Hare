@@ -20,10 +20,27 @@ public sealed record AmqpPublisherOptions
     /// </summary>
     public bool RepublishUnconfirmed { get; init; }
 
+    /// <summary>
+    /// Gets an optional stable AMQP 1.0 link name. When <see cref="LinkRecovery"/> is enabled and this is
+    /// <see langword="null"/>, a stable name is generated once and reused across reconnects.
+    /// </summary>
+    public string? LinkName { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether AMQP 1.0 link recovery (<c>unsettled-state</c> durability and <c>unsettled</c>
+    /// map reconciliation with <c>resume=true</c> transfers) is enabled across reconnects and link suspensions.
+    /// </summary>
+    public bool LinkRecovery { get; init; }
+
     /// <summary>Throws when a setting is not usable.</summary>
     public void Validate()
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxUnconfirmed);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(MaxUnconfirmed, 1 << 20);
+        if (LinkName is not null
+            && string.IsNullOrWhiteSpace(LinkName))
+        {
+            throw new ArgumentException("The link name must not be empty or whitespace.");
+        }
     }
 }

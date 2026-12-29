@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Hare.Amqp.Engine;
 using AdaskoTheBeAsT.Hare.Amqp.Management;
+using AdaskoTheBeAsT.Hare.Amqp.Transactions;
 using AdaskoTheBeAsT.Hare.Core;
 using AdaskoTheBeAsT.Hare.Core.Messages;
 using AdaskoTheBeAsT.Hare.Core.Resilience;
@@ -24,6 +25,7 @@ public sealed class AmqpConnection : ISupervisedConnection
         Justification = "DisposeCoreAsync disposes it after its last user ended.")]
     private readonly CancellationTokenSource _closed = new();
 
+    private readonly TransactionCoordinatorChannel _transactions;
     private readonly Task _lifetime;
     private Task? _disposal;
 
@@ -34,6 +36,7 @@ public sealed class AmqpConnection : ISupervisedConnection
         Engine = engine;
         ManagementChannel = new ManagementChannel(engine);
         Management = new AmqpManagement(ManagementChannel);
+        _transactions = new TransactionCoordinatorChannel(engine);
         engine.Context.Metrics.ConnectionOpened();
         AmqpLog.Connected(engine.Context.Logger, RemoteEndpoint);
 
@@ -73,6 +76,13 @@ public sealed class AmqpConnection : ISupervisedConnection
     internal ConnectionEngine Engine { get; }
 
     internal IManagementChannel ManagementChannel { get; }
+
+    /// <summary>Declares a new AMQP 1.0 local transaction on this connection.</summary>
+    public async Task<AmqpTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
+    {
+        var txnId = await _transactions.DeclareAsync(cancellationToken).ConfigureAwait(false);
+        return new AmqpTransaction(_transactions, txnId);
+    }
 
     /// <summary>Closes the connection and waits until everything is released.</summary>
     public ValueTask DisposeAsync()

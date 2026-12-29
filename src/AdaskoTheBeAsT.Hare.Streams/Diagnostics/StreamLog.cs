@@ -83,4 +83,22 @@ internal static partial class StreamLog
         ILogger logger,
         string stream,
         Exception error);
+
+    [LoggerMessage(
+        EventId = 310,
+        Level = LogLevel.Information,
+        Message = "Discovered {Count} new partition(s) for super stream '{SuperStream}'.")]
+    public static partial void PartitionsDiscovered(
+        ILogger logger,
+        string superStream,
+        int count);
+
+    [LoggerMessage(
+        EventId = 311,
+        Level = LogLevel.Warning,
+        Message = "Refreshing partitions of super stream '{SuperStream}' failed.")]
+    public static partial void PartitionRefreshFailed(
+        ILogger logger,
+        string superStream,
+        Exception error);
 }

@@ -8,6 +8,7 @@ using AdaskoTheBeAsT.Hare.Core.Diagnostics;
 using AdaskoTheBeAsT.Hare.Core.Resilience;
 using AdaskoTheBeAsT.Hare.Core.Threading;
 using AdaskoTheBeAsT.Hare.Streams.Connections;
+using AdaskoTheBeAsT.Hare.Streams.Diagnostics;
 using AdaskoTheBeAsT.Hare.Streams.Protocol;
 using AdaskoTheBeAsT.Hare.Streams.Publishing;
 
@@ -72,29 +73,39 @@ public sealed class StreamProducer
     public ValueTask PublishAsync(
         StreamOutgoingMessage message,
         CancellationToken cancellationToken = default) =>
-        PublishContentAsync(new MessageContent(message), message.PublishingId, cancellationToken);
+        HareTracing.HasListeners
+            ? PublishMessageTracedAsync(message, cancellationToken)
+            : PublishContentAsync(new MessageContent(message), message.PublishingId, cancellationToken);
 
     public ValueTask PublishBatchAsync(
         ReadOnlyMemory<ReadOnlyMemory<byte>> bodies,
         CancellationToken cancellationToken = default) =>
-        PublishBatchCoreAsync(new BodyBatch(bodies), cancellationToken);
+        HareTracing.HasListeners
+            ? PublishBodyBatchTracedAsync(bodies, cancellationToken)
+            : PublishBatchCoreAsync(new BodyBatch(bodies), cancellationToken);
 
     public ValueTask PublishBatchAsync(
         ReadOnlyMemory<StreamOutgoingMessage> messages,
         CancellationToken cancellationToken = default) =>
-        PublishBatchCoreAsync(new MessageBatch(messages), cancellationToken);
+        HareTracing.HasListeners
+            ? PublishMessageBatchTracedAsync(messages, cancellationToken)
+            : PublishBatchCoreAsync(new MessageBatch(messages), cancellationToken);
 
     public ValueTask PublishCompressedBatchAsync(
         ReadOnlyMemory<ReadOnlyMemory<byte>> bodies,
         StreamCompression compression,
         CancellationToken cancellationToken = default) =>
-        PublishEntryAsync(new BodyBatch(bodies), compression, cancellationToken);
+        HareTracing.HasListeners
+            ? PublishCompressedBodyBatchTracedAsync(bodies, compression, cancellationToken)
+            : PublishEntryAsync(new BodyBatch(bodies), compression, cancellationToken);
 
     public ValueTask PublishCompressedBatchAsync(
         ReadOnlyMemory<StreamOutgoingMessage> messages,
         StreamCompression compression,
         CancellationToken cancellationToken = default) =>
-        PublishEntryAsync(new MessageBatch(messages), compression, cancellationToken);
+        HareTracing.HasListeners
+            ? PublishCompressedMessageBatchTracedAsync(messages, compression, cancellationToken)
+            : PublishEntryAsync(new MessageBatch(messages), compression, cancellationToken);
 
     public async Task<ulong> GetLastPublishingIdAsync(CancellationToken cancellationToken = default)
     {
@@ -119,6 +130,115 @@ public sealed class StreamProducer
     /// <summary>Waits until the broker accepted the producer.</summary>
     async Task IStreamEntity.StartAsync(CancellationToken cancellationToken) =>
         await GetLinkAsync(cancellationToken).ConfigureAwait(false);
+
+    private async ValueTask PublishMessageTracedAsync(
+        StreamOutgoingMessage message,
+        CancellationToken cancellationToken)
+    {
+        using var activity = StreamTracing.StartPublish(Stream, in message);
+        var traced = message.WithTraceContext(activity);
+        try
+        {
+            await PublishContentAsync(new MessageContent(traced), traced.PublishingId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishBodyBatchTracedAsync(
+        ReadOnlyMemory<ReadOnlyMemory<byte>> bodies,
+        CancellationToken cancellationToken)
+    {
+        using var activity = StreamTracing.StartPublishBatch(Stream, bodies.Length);
+        try
+        {
+            if (activity?.Id is { Length: > 0 }
+                && !bodies.IsEmpty)
+            {
+                await PublishBatchCoreAsync(
+                        new MessageBatch(StreamTracing.WithTraceContext(activity, bodies)),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await PublishBatchCoreAsync(new BodyBatch(bodies), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishMessageBatchTracedAsync(
+        ReadOnlyMemory<StreamOutgoingMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        using var activity = StreamTracing.StartPublishBatch(Stream, messages.Length);
+        var traced = StreamTracing.WithTraceContext(activity, messages);
+        try
+        {
+            await PublishBatchCoreAsync(new MessageBatch(traced), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishCompressedBodyBatchTracedAsync(
+        ReadOnlyMemory<ReadOnlyMemory<byte>> bodies,
+        StreamCompression compression,
+        CancellationToken cancellationToken)
+    {
+        using var activity = StreamTracing.StartPublishBatch(Stream, bodies.Length);
+        try
+        {
+            if (activity?.Id is { Length: > 0 }
+                && !bodies.IsEmpty)
+            {
+                await PublishEntryAsync(
+                        new MessageBatch(StreamTracing.WithTraceContext(activity, bodies)),
+                        compression,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await PublishEntryAsync(new BodyBatch(bodies), compression, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
+
+    private async ValueTask PublishCompressedMessageBatchTracedAsync(
+        ReadOnlyMemory<StreamOutgoingMessage> messages,
+        StreamCompression compression,
+        CancellationToken cancellationToken)
+    {
+        using var activity = StreamTracing.StartPublishBatch(Stream, messages.Length);
+        var traced = StreamTracing.WithTraceContext(activity, messages);
+        try
+        {
+            await PublishEntryAsync(new MessageBatch(traced), compression, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            HareTracing.RecordError(activity, exception);
+            throw;
+        }
+    }
 
     private async Task<PublisherLink> ConnectAsync(CancellationToken cancellationToken)
     {
